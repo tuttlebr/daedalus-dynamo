@@ -8,9 +8,8 @@ Run these commands from the repository root.
 
 ```bash
 profile=values/production/inkling-2-mini.yaml
+make check-recipe "$profile"
 make build "$profile"
-make lint "$profile"
-make render "$profile"
 ```
 
 The [Daedalus overlay](../../values/production/inkling-2-mini.yaml) uses eight read-only runtime directories from the existing NFS export on `192.168.1.77`. Both pods need these files at the paths specified in the overlay. On a cluster with enough local image storage, use the [model–GPU–TP recipe](../../values/thinkingmachines/inkling-2-mini/dgx-spark/tp1-pp1-dp1.yaml) as the `profile` in the same commands. That build includes all runtime libraries in the image. The profiles use distinct image tags and the same Helm release name. On Daedalus the worker reserves 34 GiB and the CPU frontend reserves 2 GiB, which fit together on the Spark. ModelExpress runs on amd64 and shares the NFS model cache.
@@ -31,6 +30,14 @@ A rollout uses the repository’s ModelExpress startup ConfigMap and the release
 
 ### GB10 validation on Daedalus
 
+For a deployment probe that expects exactly one named tool call, set
+`parallel_tool_calls: false` on that request. A November 24 capture from the
+GB10 frontend returned two calls to the named function and finished with
+`tool_calls`. To verify parallel calls, request two independent lookups, return
+a distinct result for each call ID, and check that the continuation uses both.
+Check the continuation even when single-call selection passes. The recorded
+trials also saw an intermittent failure to use the tool result.
+
 On 2026-11-24, two temporary pods on `daedalus-06` ran the bundled Dynamo modules with the two build fixes. The frontend had no GPU device and the worker had one GB10. Their TCP request path returned `27` for the subtraction fixture and `red` for the image fixture. Streaming returned the tool call `lookup_color({"name":"red"})`. The completions endpoint accepted 262,143 uncached prompt IDs and generated one token in 169.73 s. The probes used the existing pinned checkpoint and file discovery. Kubernetes also accepted the rendered graph in a server-side dry run. An operator-managed rollout with ModelExpress is a separate qualification step.
 
 On 2026-11-25, the production Dynamo frontend served 49 matched AgentX turns at session concurrency one with each capacity. Client p95 time to first token was 12.99 s at 262,144 tokens and 12.92 s at 524,288 tokens. The temporary 524K worker also returned the correct lookup for 524,287 uncached prompt tokens plus one output token in 631.9 s. [Dynamo benchmark and boundary check](../../../kernel-optimization/Inkling-2-Mini/sglang/CONTEXT-524K.md)
@@ -43,13 +50,12 @@ The [L40S recipe](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.
 
 The image derives from the measured SM89 vLLM build with shared-loop attention. The Dynamo worker serves 524,288 combined prompt and output tokens, with four sequence slots, 4,096-token prefill chunks, 90% GPU memory utilization and the checkpoint's default BF16 KV cache. The CPU chat processor uses Inkling's tokenizer, template, reasoning parser and tool parser. The standalone worker measured 4.135 s p95 time to first token at two AgentX sessions with the earlier 262,144-token window. [Standalone L40S benchmark](../../../kernel-optimization/Inkling-2-Mini/kernels/l40s/RESULTS.md)
 
-Build and inspect the recipe from the repository root.
+Check the recipe and build its image from the repository root.
 
 ```bash
 profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
+make check-recipe "$profile"
 make build "$profile"
-make lint "$profile"
-make render "$profile"
 ```
 
 The build installs the pinned amd64 Dynamo adapter and runtime `1.8.0.dev20261125`. It adapts the frontend output processor to the pinned vLLM API and defers imports used by Dynamo's optional benchmark scheduler. Image requests use text-prefix routing because this Dynamo runtime expects an unprefixed image digest and vLLM 0.34 supplies tagged media cache keys. Publish this image to the configured registry before deploying the release.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Daedalus Dynamo Maintainer"
+  short_description: "Maintain Dynamo recipes from logs and upstream changes"
+  default_prompt: "Use $daedalus-dynamo-maintainer to review recent logs and NVIDIA updates, simplify deployment, and verify the local changes."

@@ -4,7 +4,7 @@ SHELL := /bin/bash
 CHART ?= charts/dynamo-model
 VALUES_DIR ?= values
 MODEL_CONFIGS = $(shell python3 scripts/model_values.py list "$(VALUES_DIR)")
-MODEL_ACTIONS := check-model build push image lint render template dry-run upgrade install deploy uninstall delete status history gateway gateway-route gateway-route-apply gateway-unroute planner-compat
+MODEL_ACTIONS := check-model check-recipe build push image lint render template dry-run upgrade install deploy uninstall delete status history gateway gateway-route gateway-route-apply gateway-unroute planner-compat
 REQUESTED_ACTION := $(firstword $(MAKECMDGOALS))
 
 ifneq ($(filter $(REQUESTED_ACTION),$(MODEL_ACTIONS)),)
@@ -238,11 +238,12 @@ help:
 		'Model actions:' \
 		'  make build values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml       Build the model runtime image.' \
 		'  make push values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml        Push the model runtime image.' \
-		'  make deploy values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml      Build, push, ensure HF token secret, then Helm upgrade/install.' \
-		'  make upgrade values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml     Helm upgrade/install only.' \
+		'  make deploy values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml      Prepare the runtime and secret, build/push if required, then upgrade/install.' \
+		'  make upgrade values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml     Reconcile the release and, when routing is enabled, the shared gateway, route and catalog.' \
 		'  make gateway values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml     Apply inference-gateway resources and model route.' \
 		'  make render values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml      Render the Helm manifests.' \
 		'  make lint values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml        Lint the chart with the model values.' \
+		'  make check-recipe <model-config.yaml>                            Lint and verify that the recipe renders locally.' \
 		'  make uninstall values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml   Helm uninstall the model release.' \
 		'  make status values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml      Show Helm release status.' \
 		'' \
@@ -256,19 +257,19 @@ help:
 		'' \
 		'Useful variables:' \
 		'  NAMESPACE=$(NAMESPACE)' \
-		'  RELEASE=<config filename stem>' \
+		'  RELEASE=<recipe.release or config filename stem>' \
 		'  IMAGE=<model.image from config>' \
 		'  DEPLOYMENT_MODE=direct|dgdr       Optional Helm override for model.deploymentMode.' \
 		'  TAKE_OWNERSHIP=1                  Pass --take-ownership to Helm 3.17+.' \
 		'  SKIP_BUILD=1 SKIP_PUSH=1          Skip image steps during deploy.' \
 		'  SKIP_SECRET=1                     Skip HF token secret check/update during deploy.' \
-		'  GATEWAY=0                         Keep deploy/install/upgrade private (no model route).' \
+		'  GATEWAY=0                         Skip gateway reconciliation during a model upgrade or private bring-up.' \
 		'  INSTALL_GATEWAY=1                 Install/upgrade Gateway API, GAIE, and agentgateway first.' \
 		'  GATEWAY_REPLICAS=2                Minimum gateway deployment replica count.' \
 		'  GATEWAY_NOFILE_LIMIT=131072       Gateway process RLIMIT_NOFILE soft limit.' \
 		'  EXPECTED_CONTEXT=$(EXPECTED_CONTEXT)  Required live-cluster context guard.' \
 		'  GROVE_TERMINATION_DELAY=15m       Maximum healthy-to-stuck gang recovery delay.' \
-		'  DYNAMO_PLATFORM_VERSION=1.4.0     Minimum platform paired with the Grove release.' \
+		'  DYNAMO_PLATFORM_VERSION=$(DYNAMO_PLATFORM_VERSION)     Minimum platform paired with the Grove release.' \
 		'  SKIP_GATEWAY_BUILD=1              Reuse an already built hardened gateway image.' \
 		'  SKIP_GATEWAY_PUSH=1               Reuse an already pushed hardened gateway image.' \
 		'  AIPERF_IMAGE=$(AIPERF_IMAGE)  Benchmark client image built and pushed by default.' \
@@ -428,6 +429,11 @@ render template: check-model check-helm
 		$(HELM_MODEL_ARGS) \
 		$(HELM_ARGS) \
 		$(HELM_TEMPLATE_ARGS)
+
+.PHONY: check-recipe
+check-recipe: lint
+	@$(MAKE) --no-print-directory render "$(MODEL_CONFIG)" > /dev/null
+	@echo "Lint and render passed for $(MODEL_CONFIG) (release $(RELEASE))."
 
 .PHONY: dry-run
 dry-run: check-model check-helm

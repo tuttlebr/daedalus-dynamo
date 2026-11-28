@@ -83,10 +83,13 @@ LAN APIs before removing the temporary release. Keep the bridge's retained PVCs.
 
 ```bash
 make models
-make lint values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
-make render values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
-make deploy values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
+recipe=values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
+make check-recipe "$recipe"
+make deploy "$recipe"
 ```
+
+`check-recipe` runs Helm lint and renders the chosen release locally.
+Use `make render "$recipe"` to inspect the manifests.
 
 `deploy` reconciles the shared Model Express startup ConfigMap in the namespace,
 creates or updates the Hugging Face secret when `HF_TOKEN` is exported (otherwise
@@ -111,8 +114,9 @@ backends serve an ID, every backend must report a limit and the smallest is used
 Use `make gateway-catalog-apply` to refresh existing route configuration and
 install catalog updates without redeploying model workers.
 
-Use `GATEWAY=0` (or `recipe.gateway: false`) only for an explicitly private
-deployment. To add a route for an already deployed model:
+Use `GATEWAY=0` (or `recipe.gateway: false`) for private deployments or to upgrade
+a release behind an existing route. This skips gateway reconciliation during the
+model upgrade. To add a route for an already deployed model, run
 
 ```bash
 make gateway-route-apply values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
@@ -295,28 +299,34 @@ policy, `/v1/models` catalog, and the selected model's HTTPRoute.
 
 ### 4. Deploy and check a model
 
-After choosing a recipe and checking GPU capacity, run the lint, render, and
-deploy commands in [Select and deploy](#select-and-deploy). On the existing home
+After choosing a recipe and checking GPU capacity, run the check and deploy
+commands in [Select and deploy](#select-and-deploy). On the existing home
 cluster, use the production Muse overlay when reconciling that release.
 
-From a LAN client with Python installed, enter the existing gateway bearer key
-and verify discovery and a Responses API request:
+For a model routed through the shared gateway, get its ID on the deployment
+host using the same recipe you passed to `make deploy`.
 
 ```bash
-read -rsp 'Gateway API key: ' OPENAI_API_KEY; echo
-export OPENAI_API_KEY
-curl --fail --silent --show-error \
-  -H "Authorization: Bearer ${OPENAI_API_KEY}" \
-  http://192.168.1.12:32360/v1/models
-python3 scripts/smoke-test-responses.py --connect-ip 192.168.1.12
+python3 scripts/model_values.py get "$recipe" model.id
 ```
 
-The smoke test selects the first advertised model unless `--model <model-id>` is
-provided. For the existing HTTPS path, use
-`--url https://daedalus.ddns.me:32359 --connect-ip 192.168.1.12`; certificate
-verification remains enabled. Include a non-node LAN client when validating
-access. Keep `OPENAI_API_KEY` exported for subsequent checks, then unset it when
-finished.
+From a non-node LAN client with Python installed, enter that ID and the existing
+gateway bearer key. The check requires the exact ID in `/v1/models` and sends
+a `/v1/responses` request to it.
+
+```bash
+read -rp 'Deployed model ID: ' model_id
+read -rsp 'Gateway API key: ' OPENAI_API_KEY
+echo
+export OPENAI_API_KEY
+python3 scripts/smoke-test-responses.py --connect-ip 192.168.1.12 \
+  --model "$model_id" --require-listed
+```
+
+To check the HTTPS path with certificate verification, add
+`--url https://daedalus.ddns.me:32359` to the same command. For a model used
+through Switchyard, also verify a request using its configured alias through
+that service. Unset `OPENAI_API_KEY` when finished.
 
 ## Agentic Gateway Performance Evaluation
 
@@ -455,6 +465,11 @@ rate, FD utilization above 80 percent, missing telemetry, or FD counts that do
 not return close to the per-pod baseline after cooldown.
 
 ## Local validation and Git hygiene
+
+For log-driven upkeep, invoke `$daedalus-dynamo-maintainer` in Codex from this
+checkout. It reviews local deployment evidence and current NVIDIA sources, makes
+verified repository improvements, and records lessons for the next invocation.
+You can also run its evidence collector directly. [Maintenance skill](skills/daedalus-dynamo-maintainer/SKILL.md)
 
 Recipe linting and rendering run locally without deploying workloads:
 

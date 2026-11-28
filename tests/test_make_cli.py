@@ -39,6 +39,28 @@ class MakeCliTests(unittest.TestCase):
         self.assertIn('-f "tests/fixtures/retired-values/qwen27b.yaml"', completed.stdout)
         self.assertNotIn("Nothing to be done", completed.stdout + completed.stderr)
 
+    def test_check_recipe_runs_lint_then_render_and_propagates_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            helm = Path(directory) / "helm"
+            calls = Path(directory) / "helm.calls"
+            helm.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$0.calls"\n[ "$1" != "$FAIL_STEP" ]\n')
+            helm.chmod(0o755)
+            cases = [
+                ("none", ["lint", "template"]),
+                ("lint", ["lint"]),
+                ("template", ["lint", "template"]),
+            ]
+            for fail_step, expected in cases:
+                with self.subTest(fail_step=fail_step):
+                    calls.write_text("")
+                    completed = run_make(
+                        "check-recipe", "values/production/inkling-2-mini.yaml",
+                        f"HELM={helm}", f"FAIL_STEP={fail_step}",
+                        "KUBECTL=/bin/false", "DOCKER=/bin/false",
+                    )
+                    self.assertEqual(calls.read_text().splitlines(), expected, completed.stderr)
+                    self.assertEqual(completed.returncode == 0, fail_step == "none", completed.stderr)
+
     def test_absolute_yml_path_and_release_override_are_supported(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             config = Path(temp_dir) / "copied-model.yml"

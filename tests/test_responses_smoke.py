@@ -57,6 +57,43 @@ class ResponsesSmokeTests(unittest.TestCase):
         self.assertEqual(responses, "/api/v1/responses")
         self.assertEqual(models, "/api/v1/models")
 
+    def test_require_listed_sends_the_request_to_the_selected_model(self) -> None:
+        catalog = {"data": [{"id": "other"}, {"id": "target"}]}
+        reply = {"status": "completed", "output_text": "ok"}
+        with (
+            patch.object(sys, "argv", ["client", "--model", "target", "--require-listed"]),
+            patch.dict("os.environ", {}, clear=True),
+            patch.object(responses_smoke, "request_json", side_effect=[catalog, reply]) as request,
+            patch("builtins.print"),
+        ):
+            self.assertEqual(responses_smoke.main(), 0)
+        discovery, generation = request.call_args_list
+        self.assertEqual(discovery.args[1:3], ("GET", "/v1/models"))
+        self.assertEqual(generation.args[1:3], ("POST", "/v1/responses"))
+        self.assertEqual(generation.args[5]["model"], "target")
+
+    def test_require_listed_stops_if_only_another_id_is_advertised(self) -> None:
+        catalog = {"data": [{"id": "other", "canonical_model": "target"}]}
+        with (
+            patch.object(sys, "argv", ["client", "--require-listed"]),
+            patch.dict("os.environ", {"MODEL_ID": "target"}, clear=True),
+            patch.object(responses_smoke, "request_json", return_value=catalog) as request,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "did not list requested model 'target'"):
+                responses_smoke.main()
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args[1:3], ("GET", "/v1/models"))
+
+    def test_require_listed_needs_an_explicit_model(self) -> None:
+        with (
+            patch.object(sys, "argv", ["client", "--require-listed"]),
+            patch.dict("os.environ", {}, clear=True),
+            patch("sys.stderr"),
+            self.assertRaises(SystemExit) as error,
+        ):
+            responses_smoke.parse_args()
+        self.assertEqual(error.exception.code, 2)
+
     def test_extract_output_text_ignores_reasoning_items(self) -> None:
         response = {
             "output": [

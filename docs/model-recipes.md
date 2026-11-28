@@ -18,19 +18,24 @@ their existing candidate settings.
 
 ```bash
 make models
-make render values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
-make lint values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
-make deploy values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
+recipe=values/qwen/qwen3-8b-nvfp4/l40s/tp1-pp1-dp1.yaml
+make check-recipe "$recipe"
+make deploy "$recipe"
 ```
+
+The check runs the existing Helm lint and render commands for the selected
+recipe. Use `make render "$recipe"` when you need the manifest itself.
 
 `make deploy` ensures the shared Model Express runtime ConfigMap, uses the existing
 HF token secret, and installs the chosen release. Deploy, install, and upgrade
 default to publishing the model through the shared HTTP gateway at
 `http://192.168.1.12:32360/v1`, with the existing bearer key. The Service port and
 NodePort are fixed at `32360`; HTTPS on `32359` and the internal service on `8000`
-remain available for existing clients. `GATEWAY=0` or `recipe.gateway: false`
-keeps an explicitly private deployment off the gateway. `GATEWAY=1` overrides
-that recipe setting. To connect an already deployed model to the shared gateway:
+remain available for existing clients. With routing enabled, `make upgrade "$recipe"`
+applies the shared gateway base and monitoring before Helm, then updates the model
+route and catalog. `GATEWAY=0` or `recipe.gateway: false` skips those steps for a
+private deployment or an upgrade behind an existing route. `GATEWAY=1` overrides
+that recipe setting. To connect an already deployed model to the shared gateway, run
 
 ```bash
 make gateway-route-apply values/meta/muse-glimmer-30b-nvfp4/dgx-spark/tp1-pp1-dp1.yaml

@@ -33,7 +33,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--model",
         default=os.environ.get("MODEL_ID", ""),
-        help="Model ID. If omitted, use the first model returned by /v1/models.",
+        help="Send the request to this ID. Defaults to MODEL_ID or the first ID in /v1/models.",
+    )
+    parser.add_argument(
+        "--require-listed",
+        action="store_true",
+        help="Check for the requested model ID in /v1/models before sending the request.",
     )
     parser.add_argument(
         "--api-key",
@@ -47,6 +52,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-output-tokens", type=int, default=128)
     parser.add_argument("--timeout", type=float, default=300.0)
     args = parser.parse_args()
+    if args.require_listed and not args.model:
+        parser.error("--require-listed needs a model ID from --model or MODEL_ID")
     if args.connect_ip is None:
         args.connect_ip = (
             "192.168.1.12" if urlsplit(args.url).hostname == "daedalus.ddns.me" else ""
@@ -149,7 +156,7 @@ def request_json(
 
 def discover_model(
     parsed: SplitResult, models_path: str, api_key: str, timeout: float,
-    connect_ip: str = "",
+    connect_ip: str = "", *, expected_model: str = "",
 ) -> str:
     data = request_json(
         parsed, "GET", models_path, api_key, timeout, connect_ip=connect_ip
@@ -157,6 +164,11 @@ def discover_model(
     models = data.get("data")
     if not isinstance(models, list) or not models:
         raise RuntimeError("model discovery returned no models")
+    if expected_model:
+        for entry in models:
+            if isinstance(entry, dict) and entry.get("id") == expected_model:
+                return expected_model
+        raise RuntimeError(f"{models_path} did not list requested model {expected_model!r}")
     model_id = models[0].get("id") if isinstance(models[0], dict) else None
     if not isinstance(model_id, str) or not model_id:
         raise RuntimeError("model discovery returned an invalid model ID")
@@ -202,9 +214,12 @@ def validate_response(response: dict[str, Any]) -> str:
 def main() -> int:
     args = parse_args()
     parsed, responses_path, models_path = endpoint_paths(args.url)
-    model = args.model or discover_model(
-        parsed, models_path, args.api_key, args.timeout, args.connect_ip
-    )
+    model = args.model
+    if args.require_listed or not model:
+        model = discover_model(
+            parsed, models_path, args.api_key, args.timeout, args.connect_ip,
+            expected_model=model,
+        )
     response = request_json(
         parsed,
         "POST",
