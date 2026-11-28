@@ -1,0 +1,54 @@
+# Compact image and matching read-only runtime files for the Daedalus GB10.
+extends:
+- ../thinkingmachines/inkling-2-mini/dgx-spark/tp1-pp1-dp1.yaml
+recipe:
+  release: mx-inkling-2-mini-spark-tp1
+model:
+  image: daedalus.ddns.me:5050/btuttle/daedalus-dynamo-inkling-sglang:gb10-tp1-ff902b7f
+  buildBaseImage: daedalus.ddns.me:5050/btuttle/kernel-optimization/inkling-sglang@sha256:ff902b7f4f2329c8c10defe785c9a7c5827366dff76e52e632dcf9e09d0d4749
+  sharedVolumes:
+  - name: sglang-runtime
+    nfs:
+      server: 192.168.1.77
+      path: /var/nfs/shared/daedalus/datasets/kernel-optimization/.cache/sglang-runtime-bc811ac7ac68
+      readOnly: true
+  sharedVolumeMounts:
+  - name: sglang-runtime
+    mountPath: /opt/sglang/lib/python3.12/site-packages/flashinfer_cubin/cubins
+    subPath: opt/sglang/lib/python3.12/site-packages/flashinfer_cubin/cubins
+    readOnly: true
+  - name: sglang-runtime
+    mountPath: /opt/sglang/lib/python3.12/site-packages/flashinfer_jit_cache/providers
+    subPath: opt/sglang/lib/python3.12/site-packages/flashinfer_jit_cache/providers
+    readOnly: true
+  - name: sglang-runtime
+    mountPath: /opt/sglang/lib/python3.12/site-packages/nvidia
+    subPath: opt/sglang/lib/python3.12/site-packages/nvidia
+    readOnly: true
+  - name: sglang-runtime
+    mountPath: /opt/sglang/lib/python3.12/site-packages/torch/lib
+    subPath: opt/sglang/lib/python3.12/site-packages/torch/lib
+    readOnly: true
+  - name: sglang-runtime
+    mountPath: /opt/sglang/lib/python3.12/site-packages/triton/_C
+    subPath: opt/sglang/lib/python3.12/site-packages/triton/_C
+    readOnly: true
+  - name: sglang-runtime
+    mountPath: /usr/local/cuda-13.0
+    subPath: usr/local/cuda-13.0
+    readOnly: true
+  - name: sglang-runtime
+    mountPath: /opt/nvidia/nsight-systems-cli
+    subPath: opt/nvidia/nsight-systems-cli
+    readOnly: true
+  - name: sglang-runtime
+    mountPath: /opt/nvidia/nsight-compute
+    subPath: opt/nvidia/nsight-compute
+    readOnly: true
+# Reserve the same 36 GiB on the Spark as the standalone benchmark pod.
+# The CPU frontend requests 2 GiB and the worker retains its 68 GiB limit.
+worker:
+  memoryRequest: 34Gi
+modelexpress:
+  nodeSelector:
+    kubernetes.io/arch: amd64

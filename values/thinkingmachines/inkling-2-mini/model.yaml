@@ -1,0 +1,42 @@
+model:
+  id: thinkingmachines/Inkling-2-Mini
+  backendFramework: sglang
+  deploymentMode: direct
+  # The CRD accepts the numeric release part of the bundled dev build.
+  runtimeVersionOverride: "1.8.0"
+  annotations:
+    nvidia.com/enable-grove: "false"
+modelexpress:
+  runtimeConfigMap: dynamo-modelexpress-runtime-v1
+  modelRevision: 7a67ae2314b44ef05c87fd1d4d311c58aaeb18f6
+modelCache:
+  accessModes: [ReadWriteMany]
+  storageClassName: nfs-client
+  storage: 64Gi
+redis:
+  storage: 1Gi
+  storageClassName: nfs-client
+planner:
+  enabled: false
+frontend:
+  extraArgs: [--dyn-chat-processor, sglang, --tool-call-parser, inkling2, --reasoning-parser, inkling]
+  extraEnv:
+    - name: NVIDIA_VISIBLE_DEVICES
+      value: "void"
+    - name: DYNAMO_DISABLE_NIXL_MM
+      value: "1"
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {cpu: "4", memory: 8Gi}
+worker:
+  componentName: SglangWorker
+  replicas: 1
+  scalingAdapter:
+    enabled: false
+  annotations:
+    nvidia.com/deployment-rolling-update-max-surge: "0"
+    nvidia.com/deployment-rolling-update-max-unavailable: "1"
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule

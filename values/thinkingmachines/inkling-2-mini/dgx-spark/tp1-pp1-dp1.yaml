@@ -1,0 +1,77 @@
+extends:
+  - ../model.yaml
+  - ../../../_hardware/dgx-spark.yaml
+recipe:
+  release: mx-inkling-2-mini-spark-tp1
+  hardware: dgx-spark
+  parallelism: {tp: 1, pp: 1, dp: 1}
+  gateway: false
+  buildRequired: true
+  screeningContextLength: 524288
+  qualification: dynamo-runtime-smoke-tested
+  upstream:
+    url: https://docs.sglang.io/cookbook/autoregressive/ThinkingMachines/Inkling-2-Mini
+    backendVersion: 0.0.0.dev1+g03fde9cc3.d20261120
+model:
+  name: mx-inkling-2-mini-spark-tp1
+  image: daedalus.ddns.me:5050/btuttle/daedalus-dynamo-inkling-sglang:gb10-tp1-bc811ac7
+  buildBaseImage: docker.io/lmsysorg/sglang@sha256:bc811ac7ac68c6fca116a49750baca817b8613a30abface8a347682b55d132e3
+  buildDockerfile: runtime/inkling-2-mini/Dockerfile
+  buildContext: runtime/inkling-2-mini
+  buildPlatform: linux/arm64
+worker:
+  gpu: "1"
+  cpuRequest: "4"
+  memoryRequest: 36Gi
+  memoryLimit: 68Gi
+  sharedMemorySize: 4Gi
+  livenessFailureThreshold: 30
+  extraEnv:
+    - {name: DYN_HEALTH_CHECK_REQUEST_TIMEOUT, value: "120"}
+    - {name: MAX_JOBS, value: "4"}
+    - {name: OMP_NUM_THREADS, value: "4"}
+  sglangArgs:
+    - --tp-size
+    - "1"
+    - --pp-size
+    - "1"
+    - --dp-size
+    - "1"
+    - --ep-size
+    - "1"
+    - --attention-backend
+    - fa4
+    - --dtype
+    - bfloat16
+    - --page-size
+    - "128"
+    - --mem-fraction-static
+    - "0.68"
+    - --grammar-backend
+    - xgrammar
+    - --reasoning-parser
+    - inkling
+    - --tool-call-parser
+    - inkling2
+    - --enable-multimodal
+    # Six internal slots are reserved by this SGLang release.
+    - --context-length
+    - "524294"
+    - --max-running-requests
+    - "4"
+    - --max-total-tokens
+    - "546432"
+    - --chunked-prefill-size
+    - "8192"
+    - --swa-full-tokens-ratio
+    - "0.1301"
+    - --enable-metrics
+    - --enable-cache-report
+    - --max-mamba-cache-size
+    - "920"
+    - --weight-loader-disable-mmap
+modelCache:
+  name: mx-inkling-2-mini-spark-tp1-cache
+redis:
+  name: mx-inkling-2-mini-spark-tp1-redis
+  dataPvcName: mx-inkling-2-mini-spark-tp1-redis-data

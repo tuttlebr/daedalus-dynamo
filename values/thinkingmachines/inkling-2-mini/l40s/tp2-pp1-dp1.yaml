@@ -1,0 +1,67 @@
+extends:
+  - ../model.yaml
+  - ../../../_hardware/l40s.yaml
+recipe:
+  release: mx-inkling-2-mini-l40s-tp2
+  hardware: l40s
+  parallelism: {tp: 2, pp: 1, dp: 1}
+  gateway: false
+  buildRequired: true
+  screeningContextLength: 524288
+  qualification: dynamo-runtime-smoke-tested
+  upstream:
+    url: https://github.com/vllm-project/vllm/pull/69165
+    backendVersion: 0.34.0rc1.dev1235+gf2f9edcac
+    # Relative to the repository root, alongside the Dynamo checkout.
+    benchmarkManifest: ../kernel-optimization/Inkling-2-Mini/runs/20261126T002442Z-e2676ee9eb80/worker-job.json
+model:
+  name: mx-inkling-2-mini-l40s-tp2
+  backendFramework: vllm
+  runtimeVersionOverride: "1.8.0"
+  image: daedalus.ddns.me:5050/btuttle/daedalus-dynamo-inkling-vllm:l40s-tp2-283e897a-dyn20261125
+  buildBaseImage: daedalus.ddns.me:5050/btuttle/kernel-optimization/inkling-l40s@sha256:283e897a5d60dcdd0f9795b9ea940f094a41165ddd1d76dcab2a7b0d25095ffb
+  buildDockerfile: runtime/inkling-2-mini/l40s.Dockerfile
+  buildContext: runtime/inkling-2-mini
+  buildPlatform: linux/amd64
+modelexpress:
+  nodeSelector: {kubernetes.io/arch: amd64}
+frontend:
+  nodeSelector: {kubernetes.io/arch: amd64}
+  extraArgs: [--dyn-chat-processor, vllm, --enable-auto-tool-choice, --tool-call-parser, inkling, --reasoning-parser, inkling]
+  extraEnv:
+    - {name: NVIDIA_VISIBLE_DEVICES, value: "void"}
+    # Empty visibility lets CPU-side architecture inspection import Triton kernels.
+    - {name: CUDA_VISIBLE_DEVICES, value: ""}
+    - {name: DYNAMO_DISABLE_NIXL_MM, value: "1"}
+worker:
+  componentName: VllmWorker
+  gpu: "2"
+  cpuRequest: "8"
+  memoryRequest: 16Gi
+  memoryLimit: 64Gi
+  sharedMemorySize: 4Gi
+  livenessFailureThreshold: 30
+  useModelCacheSnapshot: true
+  extraEnv:
+    - {name: OMP_NUM_THREADS, value: "4"}
+    - {name: DYN_HEALTH_CHECK_REQUEST_TIMEOUT, value: "120"}
+  vllmOptions:
+    enable-multimodal: true
+    tensor-parallel-size: 2
+    pipeline-parallel-size: 1
+    data-parallel-size: 1
+    max-model-len: 524288
+    max-num-batched-tokens: 4096
+    max-num-seqs: 4
+    gpu-memory-utilization: "0.90"
+    kv-cache-dtype: auto
+    reasoning-parser: inkling
+    # Keep the collective selection used in the measured two-L40S run.
+    disable-custom-all-reduce: false
+  vllmArgs:
+    - --served-model-name "${MODEL_NAME}"
+modelCache:
+  name: mx-inkling-2-mini-l40s-tp2-cache
+redis:
+  name: mx-inkling-2-mini-l40s-tp2-redis
+  dataPvcName: mx-inkling-2-mini-l40s-tp2-redis-data

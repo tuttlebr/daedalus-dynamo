@@ -1,0 +1,35 @@
+--- a/dynamo/vllm/instrumented_scheduler.py
++++ b/dynamo/vllm/instrumented_scheduler.py
+@@ -128,3 +128,3 @@
+ from vllm.v1.engine.core import EngineCore
+-from vllm.v1.kv_cache_interface import FullAttentionSpec, MambaSpec, SlidingWindowSpec
++from vllm.v1.kv_cache_interface import MambaSpec
+ from vllm.v1.request import Request, RequestStatus
+@@ -5784,2 +5784,4 @@
++        from vllm.v1.kv_cache_interface import FullAttentionSpec, SlidingWindowSpec
++
+         def finite_window(spec) -> bool:
+             return isinstance(spec, SlidingWindowSpec) and spec.sliding_window > 0
+--- a/dynamo/frontend/vllm_processor.py
++++ b/dynamo/frontend/vllm_processor.py
+@@ -1824,6 +1824,6 @@
+         output_processor = OutputProcessor(
+             tokenizer,
+-            log_stats=False,
++            collect_stats=False,
+             stream_interval=stream_interval,
+         )
+         logger.info("vLLM OutputProcessor stream_interval=%d", stream_interval)
+--- a/dynamo/common/multimodal/routing_utils.py
++++ b/dynamo/common/multimodal/routing_utils.py
+@@ -68,6 +68,10 @@
+     for f in mm_features:
+         if f.mm_hash is None:
+             continue
++        # vLLM 0.34 namespaces media keys. This router only normalizes bare
++        # hex digests. Use text-prefix routing and preserve the worker's keys.
++        if f.mm_hash.startswith(("content:", "uuid:")):
++            return None
+         # Hex hash string -> 64-bit int (matching KvRouter's u64), then pad_value.
+         mm_hash = int(f.mm_hash[:16], 16)
+         pad = pad_value_for_mm_hash(mm_hash)

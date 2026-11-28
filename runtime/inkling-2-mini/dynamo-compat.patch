@@ -1,0 +1,26 @@
+--- a/utils/log_utils.py
++++ b/utils/log_utils.py
+@@ -3,6 +3,7 @@
+ import functools
+ import json
+ import logging
++import logging.config
+ import os
+ import re
+ import socket
+--- a/multimodal/inkling2/processor.py
++++ b/multimodal/inkling2/processor.py
+@@ -82,5 +82,13 @@
+     def assemble(self, input_ids: list[int], image_data=None):
+         images = list(image_data or [])
++        # The checkpoint Jinja template emits this positive image slot over
++        # Dynamo's token-ID transport. SGLang expands its signed sentinel.
++        # Match the complete frame to preserve ordinary text and native IDs.
++        if images and 200054 in input_ids:
++            for index in range(1, len(input_ids) - 1):
++                if (input_ids[index] == 200054 and input_ids[index - 1] == 200005
++                        and input_ids[index + 1] == 200010):
++                    input_ids[index] = self.IMAGE_TOKEN_ID
+         count = input_ids.count(self.IMAGE_TOKEN_ID)
+         if count != len(images):
+             raise ValueError(

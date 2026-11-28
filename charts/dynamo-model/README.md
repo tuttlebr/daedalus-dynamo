@@ -34,7 +34,15 @@ path for regression fixtures and external existing callers. Catalog recipes all
 use the shared ConfigMap. `worker.vllmOptions` provides mergeable named flags:
 true emits a flag, false/null omits it, scalar values become quoted argv, and
 mapping values become quoted JSON. `worker.vllmArgs` remains available for literal
-shell argv fragments, including the served-model environment variable.
+shell argv fragments, including the served-model environment variable. Set
+`worker.useModelCacheSnapshot` to load vLLM from the exact local snapshot after
+the ModelExpress runtime signals that the pinned revision is ready.
+
+Direct SGLang graphs launch `python3 -m dynamo.sglang`. Each entry in
+`worker.sglangArgs` supplies one literal argument. The frontend and worker can
+mount the same runtime files through `model.sharedVolumes` and
+`model.sharedVolumeMounts`. The [Inkling recipe](../../runtime/inkling-2-mini/README.md)
+uses those fields for the compact GB10 image.
 
 ## Deployment scope
 

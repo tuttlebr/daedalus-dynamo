@@ -4,13 +4,15 @@ Portable single-node NVIDIA Dynamo deployment recipes for DGX Spark, L40S and A3
 The catalog preserves a 2026-10-30 snapshot of all 93 entries in NVIDIA's
 inference-optimized checkpoint collection. The current tree supplies 116 catalog
 recipes across 42 model definitions, including two supplemental Spark models and
-one specialized NVMe-offload recipe. A separate production overlay records the
-home-cluster Muse configuration. Candidate recipes require GPU qualification;
+one specialized NVMe-offload recipe. Inkling-2-Mini has separate recipes for one GB10 with SGLang
+and two L40S GPUs with vLLM. Production overlays record the home-cluster Muse and Inkling settings. Candidate recipes require GPU qualification;
 recorded model-specific checks are not general performance guarantees.
 
 See the [recipe guide and complete model matrix](docs/model-recipes.md),
 [chart contract](charts/dynamo-model/README.md), and
 [recorded collection decisions](config/model-catalog/recipes.json).
+The [Inkling build guide](runtime/inkling-2-mini/README.md) covers the GB10 images
+and the [two-L40S vLLM recipe](values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml).
 
 ## Repository layout
 
@@ -42,6 +44,7 @@ values/
   <builder>/<checkpoint>/<hardware>/tp1-pp1-dp1.yaml
   <builder>/<checkpoint>/l40s/tp2-pp1-dp1.yaml
   production/muse-glimmer.yaml
+  production/inkling-2-mini.yaml
   maintenance/_muse-glimmer-gb10-bridge.yaml
 ```
 

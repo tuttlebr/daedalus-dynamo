@@ -28,6 +28,10 @@ spec:
         - name: {{ .Values.modelCache.name | quote }}
           mountPoint: {{ .Values.modelCache.mountPath | quote }}
       extraPodSpec:
+        {{- with .Values.model.sharedVolumes }}
+        volumes:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         {{- with .Values.frontend.nodeSelector }}
         nodeSelector:
           {{- toYaml . | nindent 10 }}
@@ -37,6 +41,10 @@ spec:
           {{- toYaml . | nindent 10 }}
         {{- end }}
         mainContainer:
+          {{- with .Values.model.sharedVolumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           image: {{ default .Values.model.image .Values.frontend.image | quote }}
           imagePullPolicy: {{ .Values.model.imagePullPolicy }}
           startupProbe:
@@ -382,8 +390,11 @@ spec:
       sharedMemory:
         size: {{ .Values.worker.sharedMemorySize | quote }}
       extraPodSpec:
-        {{- if or .Values.worker.customJinjaTemplate.enabled .Values.modelexpress.runtimeConfigMap }}
+        {{- if or .Values.worker.customJinjaTemplate.enabled .Values.modelexpress.runtimeConfigMap .Values.model.sharedVolumes }}
         volumes:
+          {{- with .Values.model.sharedVolumes }}
+          {{- toYaml . | nindent 10 }}
+          {{- end }}
           {{- if .Values.modelexpress.runtimeConfigMap }}
           - name: modelexpress-runtime
             configMap:
@@ -425,8 +436,11 @@ spec:
         mainContainer:
           image: {{ .Values.model.image | quote }}
           imagePullPolicy: {{ .Values.model.imagePullPolicy }}
-          {{- if or .Values.worker.customJinjaTemplate.enabled .Values.modelexpress.runtimeConfigMap .Values.worker.extraVolumeMounts }}
+          {{- if or .Values.worker.customJinjaTemplate.enabled .Values.modelexpress.runtimeConfigMap .Values.worker.extraVolumeMounts .Values.model.sharedVolumeMounts }}
           volumeMounts:
+            {{- with .Values.model.sharedVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
             {{- if .Values.modelexpress.runtimeConfigMap }}
             - name: modelexpress-runtime
               mountPath: /opt/modelexpress-runtime
@@ -668,9 +682,29 @@ spec:
                 {{- end }}
               )
               exec python3 -m dynamo.trtllm "${TRTLLM_ARGS[@]}"
+              {{- else if eq .Values.model.backendFramework "sglang" }}
+              {{- if and .Values.modelexpress.runtimeConfigMap .Values.modelexpress.modelRevision .Values.modelexpress.waitForCacheReady }}
+              model_path="$MODEL_CACHE_PATH/models--${MODEL_NAME//\//--}/snapshots/$MODEL_REVISION"
               {{- else }}
+              model_path="$MODEL_NAME"
+              {{- end }}
+              SGLANG_ARGS=(
+                --model-path "$model_path"
+                --served-model-name "$MODEL_NAME"
+                {{- range .Values.worker.sglangArgs }}
+                {{ . | replace "'" "'\"'\"'" | squote }}
+                {{- end }}
+              )
+              exec python3 -m dynamo.sglang "${SGLANG_ARGS[@]}"
+              {{- else }}
+              {{- if .Values.worker.useModelCacheSnapshot }}
+              {{- if not (and .Values.modelexpress.enabled .Values.modelexpress.runtimeConfigMap .Values.modelexpress.modelRevision .Values.modelexpress.waitForCacheReady) }}
+              {{- fail "worker.useModelCacheSnapshot requires ModelExpress with a revision, runtimeConfigMap and waitForCacheReady" }}
+              {{- end }}
+              model_path="$MODEL_CACHE_PATH/models--${MODEL_NAME//\//--}/snapshots/$MODEL_REVISION"
+              {{- end }}
               exec python3 -m dynamo.vllm \
-                --model "${MODEL_NAME}" \
+                --model "{{ if .Values.worker.useModelCacheSnapshot }}${model_path}{{ else }}${MODEL_NAME}{{ end }}" \
                 {{- range $key, $value := .Values.worker.vllmOptions }}
                 {{- if kindIs "bool" $value }}
                 {{- if $value }}

@@ -98,13 +98,14 @@ KUBECTL ?= kubectl
 DOCKER ?= docker
 PYTHON ?= python3
 
-BASE_IMAGE ?= nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1
 DOCKER_BUILD_ARGS ?=
 
 MODEL_IMAGE_FROM_CONFIG := $(shell sed -n '/^model:[[:space:]]*$$/,/^[^[:space:]][^:]*:/s/^[[:space:]]*image:[[:space:]]*//p' "$(MODEL_VALUES_FILE)" 2>/dev/null | head -1 | tr -d '"')
 MODEL_DGD_FROM_CONFIG := $(shell sed -n '/^model:[[:space:]]*$$/,/^[^[:space:]][^:]*:/s/^[[:space:]]*name:[[:space:]]*//p' "$(MODEL_VALUES_FILE)" 2>/dev/null | head -1 | tr -d '"')
 MODEL_ID_FROM_CONFIG := $(shell sed -n '/^model:[[:space:]]*$$/,/^[^[:space:]][^:]*:/s/^[[:space:]]*id:[[:space:]]*//p' "$(MODEL_VALUES_FILE)" 2>/dev/null | head -1 | tr -d '"')
 MODEL_DOCKERFILE_FROM_CONFIG := $(shell sed -n '/^model:[[:space:]]*$$/,/^[^[:space:]][^:]*:/s/^[[:space:]]*buildDockerfile:[[:space:]]*//p' "$(MODEL_VALUES_FILE)" 2>/dev/null | head -1 | tr -d '"')
+MODEL_BASE_IMAGE_FROM_CONFIG := $(shell sed -n '/^model:[[:space:]]*$$/,/^[^[:space:]][^:]*:/s/^[[:space:]]*buildBaseImage:[[:space:]]*//p' "$(MODEL_VALUES_FILE)" 2>/dev/null | head -1 | tr -d '"')
+BASE_IMAGE ?= $(or $(MODEL_BASE_IMAGE_FROM_CONFIG),nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1)
 MODEL_CONTEXT_FROM_CONFIG := $(shell sed -n '/^model:[[:space:]]*$$/,/^[^[:space:]][^:]*:/s/^[[:space:]]*buildContext:[[:space:]]*//p' "$(MODEL_VALUES_FILE)" 2>/dev/null | head -1 | tr -d '"')
 MODEL_PLATFORM_FROM_CONFIG := $(shell sed -n '/^model:[[:space:]]*$$/,/^[^[:space:]][^:]*:/s/^[[:space:]]*buildPlatform:[[:space:]]*//p' "$(MODEL_VALUES_FILE)" 2>/dev/null | head -1 | tr -d '"')
 DOCKERFILE ?= $(if $(MODEL_DOCKERFILE_FROM_CONFIG),$(MODEL_DOCKERFILE_FROM_CONFIG),Dockerfile)

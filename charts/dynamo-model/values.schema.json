@@ -17,6 +17,9 @@
         "envFromSecret": { "type": "string", "minLength": 1 },
         "runtimeVersionOverride": { "type": "string", "pattern": "^$|^[0-9]+\\.[0-9]+\\.[0-9]+$" },
         "buildDockerfile": { "type": "string", "minLength": 1 },
+        "sharedVolumes": { "type": "array", "items": { "type": "object" } },
+        "sharedVolumeMounts": { "type": "array", "items": { "type": "object" } },
+        "buildBaseImage": { "type": "string", "minLength": 1 },
         "buildContext": { "type": "string", "minLength": 1 },
         "buildPlatform": { "type": "string", "enum": ["linux/amd64", "linux/arm64", "linux/amd64,linux/arm64"] }
       }
@@ -96,6 +99,7 @@
     "worker": {
       "type": "object",
       "properties": {
+        "useModelCacheSnapshot": { "type": "boolean" },
         "runtimeProfile": { "type": "string", "pattern": "^[a-zA-Z0-9_./-]*$" },
         "unlimitedMemlock": { "type": "boolean" },
         "extraVolumeMounts": { "type": "array", "items": { "type": "object" } },
@@ -176,6 +180,7 @@
           "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
           "additionalProperties": { "type": ["string", "number", "boolean", "object", "null"] }
         },
+        "sglangArgs": { "type": "array", "items": { "type": "string" } },
         "vllmArgs": {
           "type": "array",
           "items": { "type": "string" }

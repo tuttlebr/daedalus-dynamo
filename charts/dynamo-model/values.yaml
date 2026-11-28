@@ -13,6 +13,9 @@ model:
   envFromSecret: hf-token-secret
   # Set for custom images whose tag is not the Dynamo runtime version.
   runtimeVersionOverride: ""
+  # Additional runtime files needed by both the frontend and worker.
+  sharedVolumes: []
+  sharedVolumeMounts: []
 
 modelCache:
   name: dynamo-model-cache
@@ -154,6 +157,9 @@ worker:
     mountPath: ""
   extraEnv: []
   # Structured options merge across recipe layers. Existing raw argv stays supported.
+  sglangArgs: []
+  # Load vLLM directly from the pinned snapshot prepared by ModelExpress.
+  useModelCacheSnapshot: false
   vllmOptions: {}
   vllmArgs:
     - --served-model-name "${MODEL_NAME}"
