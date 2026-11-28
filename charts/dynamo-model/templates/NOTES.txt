@@ -1,7 +1,7 @@
 Release {{ .Release.Name }} rendered {{ .Values.model.deploymentMode }} resources for {{ .Values.model.id }}.
 
-Inspect the rendered manifests:
-  helm template {{ .Release.Name }} {{ .Chart.Name }} -n {{ .Release.Namespace }} -f <values-file>
+Set recipe to the values file used for this release. From the Dynamo checkout, run
+  make render "$recipe"
 
-Watch the Dynamo deployment:
-  kubectl get dgd {{ include "dynamo-model.name" . }} -n {{ .Release.Namespace }} -w
+Watch the {{ if eq .Values.model.deploymentMode "dgdr" }}graph deployment request{{ else }}graph deployment{{ end }} with
+  kubectl --context "$EXPECTED_CONTEXT" -n {{ .Release.Namespace }} get {{ if eq .Values.model.deploymentMode "dgdr" }}dynamographdeploymentrequest{{ else }}dynamographdeployment{{ end }} {{ include "dynamo-model.name" . }} -w

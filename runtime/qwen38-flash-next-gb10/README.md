@@ -37,24 +37,23 @@ See [LICENSE](./LICENSE). The deterministic custom CUDA kernel, hybrid
 checkpoint conversion, reduced draft vocabulary, and vLLM HTTP parser patches
 are not used. Dynamo owns the frontend parsing.
 
-Dynamo 1.6.1 includes the vLLM 0.31 scheduler queue fix. The former local
-`patch_dynamo_vllm031.py` adapter has been removed: upstream counts each
+Dynamo 1.6.1 includes the vLLM 0.31 scheduler queue fix. It counts each
 request once across `waiting` and `kv_holding_waiting`, preserving
 preempted/remote-KV decode classification. The worker image now targets
 `1.6.1-vllm0.31.0-1`; rebuild and push it before deploying the updated values.
-The 1.6.1 file update has not been deployed; the validation below is historical.
+The October measurements below used the earlier 1.5.1 image.
 
-Initial capacity is four sequences, 4,096 batched tokens, 8 GiB KV, and the
-native 262,144-token context. The initial profile serves text, reasoning and
-tools, matching the repository's existing text-only Spark profile. It omits
-the vision encoder and MTP. Piecewise CUDA graphs allow the CPU disk lookups
-to execute between captured GPU segments. These are startup settings;
-performance and long-context correctness require live measurements.
+The current recipe allows one sequence, 4,096 batched tokens and an 8 GiB FP8
+KV pool. vLLM sizes the context at startup with `--max-model-len auto`. The
+resolved values enable eager execution and also contain a piecewise CUDA graph
+configuration. The worker serves text, reasoning and tools with the vision
+encoder and MTP disabled. [Spark recipe](../../values/qwen/qwen3-8-flash-next-nvfp4/dgx-spark/tp1-pp1-dp1-nvme-offload.yaml) · [Shared worker defaults](../../values/_shared/vllm.yaml)
 
 ## Live validation: 2026-10-16
 
-Validated on `daedalus-06` in namespace `daedalus-dynamo`, context
-`kubernetes-admin@kubernetes`. The final worker image is
+The October run used four sequence slots, a fixed 262,144-token limit and
+piecewise graph capture on `daedalus-06` in namespace `daedalus-dynamo`, context
+`kubernetes-admin@kubernetes`. The final worker image was
 `1.5.1-vllm0.31.0-2`, digest
 `sha256:88cb3d3b82a43416c711caf1f51873cd6c8b1e189ea865ffd1e38be5ce102c68`.
 The downloaded checkpoint revision is
@@ -71,14 +70,15 @@ The downloaded checkpoint revision is
 | Long-context retrieval | 250,001 input tokens, correct 8-token answer, 102.64 seconds through the direct frontend |
 | Shared gateway | Model advertised; chat and Responses passed at `http://192.168.1.11:32359` |
 
-The final worker had zero restarts through these checks. The node has no swap
-configured and retained about 20 GiB available memory during the long request.
-Evidence is retained locally under `artifacts/qwen38-flash-next-gb10/` (ignored
-by Git). These synthetic functional checks do not establish production
-throughput or accuracy. The 262,144-token limit is configured; the longest
-tested input was 250,001 tokens. The KV pool holds about 2.25 full-length
-contexts, so four sequence slots do not imply four simultaneous full-length
-requests without queuing or preemption.
+The worker had zero restarts. The node had no swap and retained about 20 GiB
+of available memory during the long request. The longest input tested was
+250,001 tokens. The measured KV capacity could hold about 2.25 full-length
+contexts, so four such requests would have needed queuing or preemption.
+The run recorded functional checks rather than production throughput or
+accuracy. Its evidence directory was `artifacts/qwen38-flash-next-gb10/`, which
+Git ignores.
+
+## Build and check the current recipe
 
 Build natively on Spark from the repository root:
 
@@ -96,13 +96,13 @@ Validate the rendered deployment and endpoint:
 ```bash
 make lint values/qwen/qwen3-8-flash-next-nvfp4/dgx-spark/tp1-pp1-dp1-nvme-offload.yaml
 make status values/qwen/qwen3-8-flash-next-nvfp4/dgx-spark/tp1-pp1-dp1-nvme-offload.yaml
-kubectl get pods,pvc -n daedalus-dynamo -o wide
+kubectl --context "$EXPECTED_CONTEXT" -n daedalus-dynamo get pods,pvc -o wide
 scripts/smoke-test-responses.py --connect-ip 192.168.1.12 \
-  --model nvidia/Qwen3.8-Flash-Next-NVFP4
+  --model nvidia/Qwen3.8-Flash-Next-NVFP4 --require-listed
 ```
 
 Export `OPENAI_API_KEY` using the gateway credential instructions in the
-[repository README](../../README.md#deploy-a-model) before running the smoke test.
+[repository README](../../README.md#4-deploy-and-check-a-model) before running the smoke test.
 
 Use representative prompts before enabling MTP or raising batch capacity.
 Check repeated-prefix outputs, concurrent requests, tool calls and memory

@@ -1,12 +1,11 @@
 # DGX Spark recipe review — 2026-11-01
 
-Historical baseline: the findings below describe the values before implementation.
-See [NVIDIA Spark recipes](nvidia-spark-recipes.md) for the subsequent code changes;
-those changes have not been deployed or GPU-qualified.
+This review compared the November 1 baseline with the pinned NVIDIA recipes.
+For the profiles subsequently added to the catalog, see [NVIDIA Spark recipes](nvidia-spark-recipes.md).
 
 The 40 DGX Spark recipes in `values/` are **not a reproduction of NVIDIA's published recommendations**. They are primarily conservative, generated Dynamo candidates. Ten have an exact checkpoint match in NVIDIA's single-Spark vLLM recipes, and all ten have material configuration differences. One uses a different Flash Next checkpoint. The remaining 29 have no matching single-Spark recipe in the supplied catalog; that is a coverage gap, not evidence that those models are unsupported.
 
-This review made no changes to values, images, deployments, routes, ports, authentication, or running services. It does not certify GPU execution or performance. The deliverables are this review and its local evidence files.
+The comparison covered source and rendered manifests. It did not run a Spark GPU workload.
 
 Source: [NVIDIA local-ai-inference-recipes](https://github.com/NVIDIA/local-ai-inference-recipes/tree/7b2ee453234617f58e1e100c195ac3be7f79e233), commit `7b2ee453234617f58e1e100c195ac3be7f79e233` (release v0.66, 2026-10-24), retrieved 2026-11-01. Compared actual `recipe.yaml` files, not just website labels. Local baseline: `b47d3e6110a60ea884a0dd56665798432a7ac950`. Exact checkpoint, Linux, vLLM, one GPU and one node were required. Where both 64 GB and 128 GB variants exist, the 128 GB variant was selected. Lightning only has a single-Spark recipe with a 64 GB minimum; it is included as a capacity-compatible reference, explicitly not a separate 128 GB benchmark.
 
@@ -14,7 +13,7 @@ Source: [NVIDIA local-ai-inference-recipes](https://github.com/NVIDIA/local-ai-i
 
 1. **Qwen3.8-27B cannot reproduce the 128 GB recommendation with the current shared image.** Its local values inherit memory utilization `0.90`, Marlin and eager execution. NVIDIA specifies `0.60`, a patched NGC runtime, dynamic NVFP4 kernel configuration, CUDA-graph compilation and seven-token DFlash2 speculation. NVIDIA reports startup hangs at higher memory settings and a prefix-cache correctness dependency. Inspection of the running ARM64 `vllm-runtime:1.6.1` image found vLLM `0.31.0`, but its kernel configuration lacks `nvfp4_dynamic`, `nvfp4_dynamic_max_tokens` and `unquantized_linear_backend`. A matching version number alone is insufficient. This is not evidence that your current non-speculative recipe produces corrupted text; the upstream correctness warning concerns DFlash2. [NVIDIA source](https://github.com/NVIDIA/local-ai-inference-recipes/blob/7b2ee453234617f58e1e100c195ac3be7f79e233/models/qwen/qwen3.8-27b/dgx-spark/linux/vllm/128gb/nvfp4/recipe.yaml).
 
-2. **The generic Spark memory allocation is too aggressive to treat as a safe universal default.** Thirty-nine recipes inherit `gpu-memory-utilization: 0.90`; Muse alone uses `0.70`. The machine has approximately 121.6 GiB total host RAM, shared with its GPU. The read-only host snapshot showed approximately 95 GiB available, while a 0.90 allocation is approximately 109 GiB before accounting for additional CPU allocations. Availability changes, and Linux `MemAvailable` is not a CUDA free-memory measurement, but this is a concrete headroom concern. The earlier Muse evidence already records a 0.90 startup failure with 99.31 GiB free. NVIDIA's matching recipes use 0.80, except Qwen3.6-27B at 0.50 and Qwen3.8-27B at 0.60. Do not lower every model to the same fraction: larger weights may then fail to fit. [Spark defaults](../values/_hardware/dgx-spark.yaml), [local memory evidence](../artifacts/nvidia-spark-review-20261101/live-inventory.json), [earlier Muse evidence](model-recipes.md).
+2. **The generic Spark memory allocation is too aggressive to treat as a safe universal default.** Thirty-nine recipes inherit `gpu-memory-utilization: 0.90`; Muse alone uses `0.70`. The machine has approximately 121.6 GiB total host RAM, shared with its GPU. The read-only host snapshot showed approximately 95 GiB available, while a 0.90 allocation is approximately 109 GiB before accounting for additional CPU allocations. Availability changes, and Linux `MemAvailable` is not a CUDA free-memory measurement, but this is a concrete headroom concern. The earlier Muse evidence already records a 0.90 startup failure with 99.31 GiB free. NVIDIA's matching recipes use 0.80, except Qwen3.6-27B at 0.50 and Qwen3.8-27B at 0.60. Do not lower every model to the same fraction: larger weights may then fail to fit. [Spark defaults](../values/_hardware/dgx-spark.yaml), local inventory (`live-inventory.json`), [earlier Muse evidence](model-recipes.md).
 
 3. **The ten matched recipes do not configure NVIDIA's chat/tool/reasoning parsers on the Dynamo frontend.** All ten resolve to an empty `frontend.extraArgs`. NVIDIA's monolithic `vllm serve` flags must be mapped to the component that processes chat. In this chart that means configuring the separate frontend, as the existing Muse tuning already does with `--dyn-chat-processor vllm`. Merely adding tool-parser flags to the worker does not establish correct frontend behavior. Test structured tool calls and reasoning separation, including streaming, rather than relying on a successful `/v1/models` response. [Existing frontend example](../values/meta/muse-glimmer-30b-nvfp4/_tuning.yaml), [frontend launch template](../charts/dynamo-model/templates/dgd.yaml).
 
@@ -137,9 +136,10 @@ Forty of forty recipes passed Helm lint, Helm rendering, rendered worker `bash -
 
 Read-only cluster inspection confirmed one GB10 on `daedalus-06`, ARM64, driver `580.178.04`, and no Kubernetes GPU-requesting workload on that node at the snapshot. CPU-side services, including the active L40S model's frontend and cache server, were running there and consuming the shared RAM pool. This does not exclude non-Kubernetes GPU processes. Runtime package inspection used the existing CPU-only ARM64 frontend and the existing L40S worker; it did not start a Spark engine or load any new checkpoint.
 
-- [Per-model comparison JSON](../artifacts/nvidia-spark-review-20261101/comparison.json): resolved local options, exact upstream paths and content hashes, expected options, environment and differences. Options marked absent locally are explicit-setting differences, not claims about inferred runtime defaults.
-- [Static validation results](../artifacts/nvidia-spark-review-20261101/validation.json).
-- [Sanitized live inventory and ARM64 runtime feature evidence](../artifacts/nvidia-spark-review-20261101/live-inventory.json).
-- [Hashes of all values files](../artifacts/nvidia-spark-review-20261101/values-sha256.json); the evidence directory also contains the 40 resolved Helm values used for validation.
-
-The evidence directory is local and ignored by Git. This Markdown report is the durable review. No Spark GPU smoke tests, benchmarks or post-change client checks were run, because no recipe or live configuration was changed. Consequently, none of the ten differing candidates is certified as NVIDIA-aligned by this review.
+The operator kept the comparison data under the ignored
+`artifacts/nvidia-spark-review-20261101/` directory. It contained the upstream
+paths, content hashes and resolved options in `comparison.json`, static checks
+in `validation.json`, and the ARM64 inventory in `live-inventory.json`.
+`values-sha256.json` and the 40 resolved values files identified the inputs.
+An absent option recorded a difference in explicit settings. Its runtime
+default and performance still required a GPU test.

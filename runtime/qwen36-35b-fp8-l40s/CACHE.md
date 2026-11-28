@@ -1,9 +1,9 @@
 # Pinned official FP8 cache preparation
 
-This prepares a separate cache for
+The archived L40S trial used a separate cache for
 `Qwen/Qwen3.6-35B-A3B-FP8@95a723d08a9490559dae23d0cff1d9466213d989`.
-It does not start a model or alter any serving workload, alias, endpoint,
-credential, GPU allocation or existing PVC. Keep the old model and Redis claims.
+The preparation Job populates that cache independently of the serving
+workload. Keep the existing model and Redis claims. [Staging fixture and local checks](README.md)
 The new retained 64 GiB RWX claim uses `nfs-client` and must be accessible to
 UID/GID 1000. Check available storage and the claim's actual mount permissions
 before downloading; API admission alone does not prove access.
@@ -48,20 +48,15 @@ complete verification atomically publishes `/model/fp8-95a723d0-verified.json`.
 Failure leaves no new success marker. CLI errors are bounded and token values
 are not printed.
 
-The marker proves cache identity and integrity, not usable GPU capacity,
-tokenizer behavior, speed or briefing quality. Serving qualification must still
-verify the exact tokenizer/template controls, at least 131072 usable context,
-three active sequences, actual loaded/peak memory, old request-alias behavior
-and the complete application protocol. No context clipping or GPU-sharing
-workaround follows from a successful download. A serving transition and rollback
-are separate operator actions and require draining current consumers first.
+The marker verifies the cached files. The trial specified separate serving
+checks for tokenizer and template behavior, the 131,072-token window, three
+active sequence slots, loaded and peak memory, speed, briefing quality and the
+existing alias through the application. Measure those on a running worker
+before any transition. Drain the current consumers before a switch or rollback.
 
-The initial serving pool is 4 GiB BF16 KV; weight quantization remains FP8.
-Three scheduling slots do not promise three simultaneously resident full-length
-131072-token inputs: their raw attention KV alone needs 7.5 GiB, before
-recurrent state, alignment and other overhead. BF16 holds fewer cache tokens
-than FP8 in the same pool, so work can queue or require cache eviction. Actual
-capacity and peak memory remain unproven until startup; usable capacity of at
-least 131072 tokens is a hard load gate. Keep the full window and existing pool
-while measuring that fit. This serving precision choice does not change cache
-downloads, weight files or the integrity marker.
+The fixture keeps FP8 weights and a 4 GiB BF16 KV pool. Three full-length
+inputs would need 7.5 GiB of attention KV before recurrent state, alignment
+and other overhead. BF16 holds fewer tokens than FP8 in the same pool, so the
+worker may queue or evict requests. Keep the original window and pool when
+measuring whether one full-length request fits. Serving precision leaves the
+weight files, download procedure and integrity marker unchanged.

@@ -1,9 +1,8 @@
 # NVIDIA recipes for one 128 GB DGX Spark
 
-Implemented as code on 2026-11-01. **No deployments were changed.** These profiles
-adapt NVIDIA's published settings to this repository's Kubernetes and Dynamo
-1.6.1 serving model. They require image builds and GPU qualification before use;
-Helm rendering is not runtime or performance qualification.
+These twelve profiles adapt NVIDIA's single-Spark settings to Kubernetes and
+Dynamo 1.6.1. Build the selected image and qualify it on a GB10 before serving
+traffic. Helm can check the manifests locally.
 
 The source is [NVIDIA local-ai-inference-recipes at v0.66](https://github.com/NVIDIA/local-ai-inference-recipes/tree/7b2ee453234617f58e1e100c195ac3be7f79e233).
 [The checked-in source lock](../config/model-catalog/nvidia-spark.json) records
@@ -133,14 +132,13 @@ the catalog in isolation to protect those settings and other hardware profiles.
 The generic AISimulate adapter explicitly declines these specialized profiles,
 including when an older generic result exists at the same output path.
 
-Static validation completed: all 42 Spark recipes pass Helm lint; all 12 NVIDIA
-profiles render with valid frontend/worker Bash; nine NVIDIA conformance tests
-and seven portability tests pass. All six Dockerfile build checks pass. The full
-repository suite reports 22 failures and three errors, with the exact same set
-reproduced in a pristine archive of the pre-change commit; no new failures or
-errors were introduced. Python compilation, repository hygiene and secret checks
-also pass. Ruff was unavailable. These checks do not execute image installation,
-load model weights or validate GPU behavior.
+The November 1 review linted the 42 Spark recipes then in the catalog and checked
+the rendered frontend and worker Bash for all 12 NVIDIA profiles. Nine NVIDIA
+conformance tests, seven portability tests and six Dockerfile build checks passed,
+as did Python compilation, repository hygiene and secret checks. The full suite
+reported the same 22 failures and three errors as a clean copy of the previous
+commit. Ruff was unavailable. Image installation, model loading and GPU behavior
+require separate checks.
 
 The pre-change local configuration backup is
 `artifacts/nvidia-spark-implementation-20261101/before.tar.gz`. It includes the

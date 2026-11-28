@@ -21,13 +21,12 @@ Import `grafana/dynamo-efficiency-dashboard.json` for the simplified dashboard,
 **Dynamo · Efficiency & SLA Patterns** (uid `dynamo-efficiency`). It adds a
 separate dashboard and preserves the existing operations dashboard.
 
-Six cards show **average and p95 over the entire selected time range**, per
-deployment. Six corresponding charts show rolling averages and p95s. A separate
-**Prefix Cache Reuse (vLLM)** card and chart show token-weighted backend reuse.
-Defaults
-are **24 hours**, a **15-minute trend window**, and a **5-minute refresh** for
-intermittent household and autonomous-agent traffic. Select multiple deployments
-to compare them; their results remain separate rather than mixing their SLAs.
+Six cards show the average and p95 over the selected time range for each
+deployment. Six trend charts show rolling averages and p95s. The **Prefix Cache
+Reuse (vLLM)** card and chart show token-weighted backend reuse. The shipped
+dashboard opens on the last six hours, with a 15-minute trend window and a
+five-minute refresh. Select multiple deployments to compare their results side
+by side.
 
 Serving metrics are fixed to `daedalus-dynamo`. Requests from users, services,
 and `daedalus-agent` deployments in `daedalus` are included when they reach these
@@ -134,12 +133,24 @@ kubectl create configmap dynamo-efficiency-dashboard \
 This ConfigMap uses a separate name and dashboard UID. Removing it rolls back
 this addition without altering the existing dashboard or serving endpoints.
 
-The JSON is generated from the adjacent Python source. After changing queries
-or layout, regenerate and run the focused checks:
+The shipped dashboard uses Grafana's `dashboard.grafana.app/v2` format. The
+Python generator writes classic dashboard JSON, defaults to 24 hours and
+overwrites the JSON file next to the script. Both versions contain the same 28
+distinct PromQL expressions. To inspect the generator output without replacing
+the shipped dashboard, run it in a temporary directory from the Dynamo root.
 
 ```bash
-python3 observability/grafana/build-efficiency-dashboard.py
-PROMTOOL=/path/to/promtool python3 -m unittest discover \
+candidate_dir=$(mktemp -d)
+cp observability/grafana/build-efficiency-dashboard.py "$candidate_dir/"
+python3 "$candidate_dir/build-efficiency-dashboard.py"
+```
+
+Run the dashboard checks with `promtool` on `PATH`, or set `PROMTOOL` to its
+executable. The artifact equality test currently fails on the format and time
+range differences.
+
+```bash
+python3 -m unittest discover \
   -s tests -p 'test_efficiency_dashboard.py' -v
 ```
 
@@ -148,8 +159,8 @@ averages, pooled p95s, scrape duplication, counter resets, idle versus missing
 data, replaced pods, active versus idle-inclusive samples, incomplete/shared
 GPU power, and token-weighted prefix reuse with counter resets, duplicate
 scrapes, multiple engines/deployments, and incomplete or idle counter pairs.
-Those semantic checks skip when `promtool` is unavailable; the JSON
-generation consistency check still runs. No live cluster is needed for them.
+The query tests skip when `promtool` is unavailable. The artifact comparison
+always runs. Both checks use local inputs.
 
 Metric references: [Dynamo metrics catalog](https://docs.nvidia.com/dynamo/dev/reference/observability/metrics-catalog)
 and [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/).

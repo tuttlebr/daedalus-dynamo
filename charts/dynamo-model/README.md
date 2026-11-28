@@ -1,10 +1,11 @@
 # Dynamo model chart
 
-The chart renders one aggregated DynamoGraphDeployment plus its cache PVC,
-optional Redis metadata backend, and availability resources. The current template
-uses the installed `nvidia.com/v1alpha1` services schema. The operator accepts it
-but deprecates it in favor of `v1beta1`; changing the DGD API requires a separate
-services-to-components/podTemplate migration.
+`model.deploymentMode` selects the resource to render. `direct` creates a
+`DynamoGraphDeployment` using the `nvidia.com/v1alpha1` services schema.
+`dgdr` creates a `nvidia.com/v1beta1` `DynamoGraphDeploymentRequest` with a
+`v1alpha1` graph override for the planner. The chart also renders the configured
+cache PVC, Redis and availability resources. Moving the graph itself to
+`v1beta1` requires migrating its services to components and pod templates.
 
 Use `make render <recipe.yaml>` for layered catalog entries. Raw `helm -f` does
 not resolve `extends`; first run `scripts/model_values.py resolve`. The chart's

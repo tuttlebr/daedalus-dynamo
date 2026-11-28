@@ -1,29 +1,22 @@
 # Nemotron 3.5 Bolt on GB10
 
-The image pins vLLM `0.32.0rc1.dev100+g77154ca61`, Dynamo
-stable `1.6.1`, ModelExpress `0.7.0`, and b12x `1.5.1`. The serving profile is
-[`values/nemotron35bolt-gb10.yaml`](../../values/nemotron35bolt-gb10.yaml).
+The [current GB10 recipe](../../values/nvidia/nvidia-nemotron-3-5-bolt-74b-a9b-24gb/dgx-spark/tp1-pp1-dp1.yaml)
+uses the NVIDIA Spark runtime and a pinned LiLiCorr DFlash draft. Its tuning
+layer sets FP8 KV, 64-token prefix matching and automatic context sizing.
+[Resolved settings source](../../values/nvidia/nvidia-nemotron-3-5-bolt-74b-a9b-24gb/dgx-spark/_tuning.yaml)
 
-This is the active model for local inference. The former Qwen IDs are explicit
-aliases of Bolt weights, and the Qwen L40S inference worker defaults to zero.
-See [single-model serving](../../docs/single-model-serving.md) for compatibility
-metadata, guarded rollout and rollback.
+This directory contains a separate runtime used in the October 2026 cache
+investigation. Its Dockerfile pins vLLM `0.32.0rc1.dev100+g77154ca61`, Dynamo
+`1.6.1`, ModelExpress `0.7.0` and b12x `1.5.1`. The earlier deployment values
+are kept as a [regression fixture](../../tests/fixtures/retired-values/nemotron35bolt-gb10.yaml).
 
-## Current serving configuration
+## October 2026 cache measurements
 
-The profile disables DFlash and sets `--prefix-match-unit 16` while retaining
-prefix caching, the 131,072-token context limit, and the 48 GiB KV pool. This
-removes the draft's sliding-window cache group, which disabled fine-grained
-hits across the hybrid groups. Without an explicit prefix-match unit, the
-remaining groups would default to coarser block-sized prefix hashes. Recheck
-the resolved block sizes and actual backend cache hits after an upgrade.
-
-The worker and frontend now target the same image tag,
-`1.6.1-vllm77154ca-mamba-prefill-20261028`. Rebuild and push it with the checked-in
-Dockerfile before deploying these values. The 1.6.1 file update has not been
-deployed; the live validation below records the previous 1.6.0 image.
-Speculation can be restored using the backed-up Helm revision
-and values; the existing draft checkpoint remains cached on disk.
+The tested configuration disabled DFlash, kept prefix caching, and set
+`--prefix-match-unit 16`, a 131,072-token context limit and a 48 GiB KV pool.
+Removing the draft's sliding-window cache group allowed finer-grained reuse.
+Without an explicit prefix-match unit the remaining groups would have used
+block-sized prefix hashes.
 
 Helm revision 7 deployed the cache configuration on October 26; revision 10
 upgraded Dynamo on October 27 while retaining these engine settings. The October 26
@@ -33,7 +26,7 @@ long prompt reused 8,752 of 8,756 tokens, and a constrained reference-number
 answer was correct on both cold and warm calls. Exact open-ended reasoning
 output was not byte-identical; numerical equivalence is not established by
 these functional checks. The full AIPerf workload has not yet been rerun.
-See [the deployment report](../../artifacts/bolt-no-dflash-20261026/deployment-report.md).
+The original deployment report was kept in the operator’s local artifacts.
 
 ## Stable Dynamo generation compatibility
 
@@ -50,7 +43,7 @@ profile; its multiprocess embedding path is not supported.
 The October 27 upgrade passed Chat Completions, Responses, streaming tools,
 strict empty-argument tool choices, and tool result round trips through the
 authenticated LAN gateway. These checks do not replace the previous long-context
-or performance qualification. See [the stack upgrade notes](../../docs/stack-upgrade-20261027.md).
+or performance qualification. The timing and cache results above came from the earlier configuration.
 
 ## Mamba prefill checkpoint correction
 
@@ -87,7 +80,7 @@ requires the audited vLLM version and SHA-256 of the original scheduler source
 and refuses unexpected upstream code. Rebuild under a new image tag before
 selecting the new image in the serving profile. Helm revision 6 originally
 deployed image tag `1.6.0dev20261019-vllm77154ca-mamba-prefill-20261026-2`
-on October 26. The current stable Dynamo worker retains that scheduler patch.
+on October 26. The Dockerfile in this directory retains that scheduler patch.
 
 Run the CPU regression checks with:
 
@@ -115,5 +108,5 @@ chat serialization, block granularity, retained states, and concurrent traffic
 still affect it. The investigation does not justify disabling reasoning or
 changing the workload to hide the runtime failure.
 
-Detailed local evidence is in
-[`artifacts/kv-cache-review-20261026/investigation/`](../../artifacts/kv-cache-review-20261026/investigation/).
+The original investigation files were kept under the operator’s local
+`artifacts/kv-cache-review-20261026/investigation/` directory.

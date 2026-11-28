@@ -1,18 +1,18 @@
 # Model recipes and validation
 
-Snapshot: 2026-10-30. The [NVIDIA collection](https://huggingface.co/collections/nvidia/inference-optimized-checkpoints-with-model-optimizer)
-contains 93 entries. This checkout provides 113 resident candidate recipes across
-39 checkpoints and one specialized Qwen Flash Next NVMe-offload recipe. Every
-entry is accounted for below. The initial catalog work did not deploy a new
-inference workload; subsequent model-specific tuning is recorded below.
+Run `make models` to list the values files you can deploy. The checkout has
+62 L40S recipes, 43 DGX Spark recipes and 13 A30 recipes, plus two production
+overlays. The model matrix records how the 93 entries in the October 30, 2026
+[NVIDIA collection](https://huggingface.co/collections/nvidia/inference-optimized-checkpoints-with-model-optimizer)
+fared in the original screening. Inkling-2-Mini has its own GB10 and L40S
+recipes. [Inkling runtime and qualification](../runtime/inkling-2-mini/README.md)
 
 The [2026-11-01 DGX Spark review](dgx-spark-nvidia-recipe-review-2026-11-01.md)
-records the original 40 Spark candidates. The subsequent
+records the original 40 Spark candidates. The
 [NVIDIA Spark implementation](nvidia-spark-recipes.md) adapts ten matching profiles
-and adds separate Bolt and Flash Next FP4-Local profiles, for 42 Spark recipes.
-Its pinned runtime builds and per-model settings are code only; they have not
-been deployed or GPU-qualified. Models without a matching NVIDIA source keep
-their existing candidate settings.
+and adds separate Bolt and Flash Next FP4-Local profiles. Qualify each candidate
+on its intended GPU before serving clients. Models without a matching NVIDIA
+source retain their candidate settings.
 
 ## Use a recipe
 
@@ -223,27 +223,26 @@ Published version metadata in the current report describes the recorded run.
 
 ## Validation and retirement
 
-All 114 recipes render and the representative shared ConfigMap/DGDs pass server-side
-Kubernetes dry-run validation. Runtime-script tests exercise pinned revision markers,
-failed downloads and model-scoped Redis cleanup. Catalog tests check inheritance,
-unique names, single-node GPU limits and pins. Before removing the old values paths,
-all 18 historical profiles rendered objects identical to their saved counterparts.
+The October 30 portability review rendered all 114 recipes then in the catalog.
+Representative shared ConfigMaps and graphs passed the Kubernetes server-side
+dry run. Before the old values paths were removed, all 18 historical profiles
+rendered the same objects as their saved counterparts. The runtime tests cover
+revision markers, failed downloads and model-scoped Redis cleanup. Catalog
+tests cover inheritance, unique names, single-node GPU limits and revision pins.
 
-The original working tree already had 22 failing assertions and 3 errors in its
-128-test suite, largely from restored older values versus in-progress runtime
-upgrades. Those historical profiles now live only in regression fixtures. This work
-does not silently upgrade their images or erase the existing failures. Current
-catalog checks are separate from that historical baseline.
+The 128-test suite at that revision had 22 failing assertions and three errors,
+mostly in checks that paired old values with newer runtimes. Those profiles now
+live in regression fixtures. Use `make models` for today's catalog and
+`make check-recipe "$recipe"` to lint and render a selected entry.
 
-The legacy repository profiles were removed, and the Bolt and private Super Helm
-releases were uninstalled as the last cluster changes on 2026-10-30. No legacy DGD,
-pod, deployment or service remains. All 15 existing PVCs retain their original UIDs;
-the three PVCs belonging to those releases remain Bound. Gateway and HTTPRoute
-specifications are unchanged, and the gateway and catalog deployments are available.
-HTTPS access to the gateway still returns the expected 401 without credentials;
-this check ran from a cluster node, not a separate LAN client. Existing client routes
-to the retired model backends have no serving worker until a replacement is selected
-and routed. The stack replay script no longer recreates them.
+The October 30 uninstall removed the Bolt and private Super Helm releases and
+their graphs, pods, deployments and Services. All 15 PVCs kept their UIDs, and
+the three claims from those releases were Bound afterward. The gateway and
+HTTPRoute specifications stayed in place. The gateway and catalog deployments
+were available, and an unauthenticated HTTPS request from a cluster node
+returned 401. The check covered that node's network path. The retired backends
+had no serving workers after removal, and the replay script no longer recreated
+them.
 
 Release values, manifests and final-state evidence are saved in
 `artifacts/portability-20261030/teardown/`. Its `rollback.sh` restores the exact saved

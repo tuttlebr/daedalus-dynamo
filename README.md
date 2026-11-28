@@ -1,12 +1,12 @@
 # Daedalus Dynamo
 
-Portable single-node NVIDIA Dynamo deployment recipes for DGX Spark, L40S and A30.
-The catalog preserves a 2026-10-30 snapshot of all 93 entries in NVIDIA's
-inference-optimized checkpoint collection. The current tree supplies 116 catalog
-recipes across 42 model definitions, including two supplemental Spark models and
-one specialized NVMe-offload recipe. Inkling-2-Mini has separate recipes for one GB10 with SGLang
-and two L40S GPUs with vLLM. Production overlays record the home-cluster Muse and Inkling settings. Candidate recipes require GPU qualification;
-recorded model-specific checks are not general performance guarantees.
+Deploy a model on a single DGX Spark, L40S or A30 node with NVIDIA Dynamo.
+`make models` lists 118 hardware recipes across 43 model definitions, plus
+two production overlays for Muse and Inkling. The catalog also records the
+93 entries in NVIDIA's October 30, 2026 checkpoint collection, including models
+that did not fit the hardware. Inkling-2-Mini has separate recipes for one GB10
+with SGLang and two L40S GPUs with vLLM. Check the qualification record for
+the model and hardware you plan to use.
 
 See the [recipe guide and complete model matrix](docs/model-recipes.md),
 [chart contract](charts/dynamo-model/README.md), and
@@ -64,7 +64,7 @@ model, hardware, and parallelism-specific settings when regenerating recipes.
 
 ## Select and deploy
 
-The current home-cluster Muse deployment uses
+The home-cluster Muse overlay is
 [`values/production/muse-glimmer.yaml`](values/production/muse-glimmer.yaml).
 It pins two L40S devices, the frontend and ModelExpress to node 03, uses a retained
 local-fast cache, and enables decode CUDA graphs with the pinned DFlash assistant.
@@ -73,9 +73,9 @@ the production worker actually requests two GPUs and runs tensor parallelism 2.
 The generated TP1 recipe is an alternative configuration for the same release,
 so use the production file when reconciling the active deployment.
 
-The production profile preserves the model, vision/tool parsers and automatic
-context sizing; acceptance requires a runtime context of 131072 tokens. Its GPUs
-are fully occupied. For uninterrupted upgrades, validate the private GB10 bridge
+The production profile specifies the model, vision/tool parsers and automatic
+context sizing. Acceptance requires a runtime context of 131072 tokens. If both
+L40S GPUs are occupied, validate the private GB10 bridge
 in `values/maintenance/_muse-glimmer-gb10-bridge.yaml`, switch the existing route
 to that frontend, and drain active requests before replacing the production
 worker. Restore the original route after private capability checks, then verify
@@ -481,10 +481,12 @@ python3 -m unittest discover -s tests -p test_nvidia_spark_recipes.py
 python3 -m unittest discover -s tests -p test_model_cache_runtime.py
 ```
 
-To run the entire regression suite, use `python3 -m unittest discover -s tests`.
-Helm is required for chart tests. These checks do not establish GPU readiness or
-model performance. The [Spark implementation notes](docs/nvidia-spark-recipes.md)
-record known full-suite failures from the earlier validation baseline.
+Run `python3 -m unittest discover -s tests` for the full suite. The chart tests
+require Helm. On November 28, 2026, revision `d2e35ca` reported 22 failures and
+three errors in 173 tests. They include retired runtime fixtures and a dashboard
+that differs from its generator. All 120 entries listed by `make models` passed
+Helm linting and rendering. GPU readiness and performance require a running
+worker. [Dashboard formats and checks](observability/README.md#efficiency-and-sla-patterns) · [Earlier Spark validation](docs/nvidia-spark-recipes.md)
 
 Before committing, inspect the files Git would publish and run the existing
 credential guard over tracked and nonignored new files:
