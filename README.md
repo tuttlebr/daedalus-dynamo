@@ -68,10 +68,10 @@ The home-cluster Muse overlay is
 [`values/production/muse-glimmer.yaml`](values/production/muse-glimmer.yaml).
 It pins two L40S devices, the frontend and ModelExpress to node 03, uses a retained
 local-fast cache, and enables decode CUDA graphs with the pinned DFlash assistant.
-The established release/Service names still contain `tp1` for client compatibility;
-the production worker actually requests two GPUs and runs tensor parallelism 2.
+The release and Service names keep `tp1` for client compatibility. The worker
+in this overlay requests two GPUs and runs tensor parallelism 2.
 The generated TP1 recipe is an alternative configuration for the same release,
-so use the production file when reconciling the active deployment.
+so use the production file when reconciling the two-GPU deployment.
 
 The production profile specifies the model, vision/tool parsers and automatic
 context sizing. Acceptance requires a runtime context of 131072 tokens. If both
@@ -267,10 +267,9 @@ and the shared hardened gateway:
 make install-gateway
 ```
 
-This is an idempotent cluster setup step, not a per-model requirement. It
-builds and pushes `GATEWAY_IMAGE`, installs the control plane, then applies the
-gateway base and monitoring resources. Once the same gateway image is already
-published, reuse it with:
+Run gateway setup once per cluster. You can rerun it safely. It builds and pushes
+`GATEWAY_IMAGE`, installs the control plane, then applies the gateway base and
+monitoring resources. To reuse a published gateway image:
 
 ```bash
 SKIP_GATEWAY_BUILD=1 SKIP_GATEWAY_PUSH=1 make install-gateway
@@ -482,11 +481,9 @@ python3 -m unittest discover -s tests -p test_model_cache_runtime.py
 ```
 
 Run `python3 -m unittest discover -s tests` for the full suite. The chart tests
-require Helm. On November 28, 2026, revision `d2e35ca` reported 22 failures and
-three errors in 173 tests. They include retired runtime fixtures and a dashboard
-that differs from its generator. All 120 entries listed by `make models` passed
-Helm linting and rendering. GPU readiness and performance require a running
-worker. [Dashboard formats and checks](observability/README.md#efficiency-and-sla-patterns) · [Earlier Spark validation](docs/nvidia-spark-recipes.md)
+require Helm. GPU readiness and performance require a running worker.
+The dashboard generator and the shipped dashboard also use different formats.
+[Dashboard formats and checks](observability/README.md#efficiency-and-sla-patterns) · [Earlier Spark validation](docs/nvidia-spark-recipes.md)
 
 Before committing, inspect the files Git would publish and run the existing
 credential guard over tracked and nonignored new files:

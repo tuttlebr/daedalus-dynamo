@@ -1,8 +1,7 @@
 # Inference Gateway AIPerf Runner
 
-This container discovers every model from the inference gateway's `/v1/models`
-catalog and profiles each model in catalog order with NVIDIA AIPerf 0.13.0.
-It does not hard-code the model list.
+The runner queries the inference gateway’s `/v1/models` catalog and profiles
+each model in catalog order with NVIDIA AIPerf 0.13.0.
 
 The frozen workload models an agentic conversation with four prefix layers:
 
@@ -23,8 +22,7 @@ AIPerf's measured duration before marking a timed profile successful.
 The five-turn shape targets about 70% reusable prompt tokens: 2,560 initial
 tokens, 3,072 new tokens per continuation, and 128 generated tokens per turn.
 The longest default prompt is approximately 15,360 tokens before chat-template
-overhead. This models reusable prefixes, not a guaranteed server KV-cache hit
-rate. `workload-plan.json` records the token-weighted estimate, including cold
+overhead. The server’s actual KV-cache hit rate depends on which prefixes it retains. `workload-plan.json` records the token-weighted estimate, including cold
 first occurrences of shared prefixes and the assumptions about retained history.
 Sessions are not recycled to fill the duration, which would inflate reuse.
 
@@ -197,11 +195,10 @@ DATASET_SESSIONS=256 BENCHMARK_DURATION_SECONDS=1800 \
   docker compose -f benchmarks/aiperf/docker-compose.yaml run --rm aiperf
 ```
 
-The checked-in default concurrency of three models the current maximum of one
-active turn from each of the two people and the autonomous bot. A higher value
-is a deliberate stress test, not an SLA-representative run. The generated
-sessions and their token shape remain a recipe proxy until replaced by a
-Daedalus trace.
+The default concurrency of three allows one active turn for each of two people
+and the autonomous bot. Higher concurrency stress-tests the server beyond that
+SLA workload. Session lengths and token counts are synthetic until a Daedalus
+trace replaces them.
 
 Changing turn counts or token lengths changes the reuse estimate. Larger turn
 counts may require increasing `max_prompt_tokens` in a custom `AGENTIC_CONFIG`.

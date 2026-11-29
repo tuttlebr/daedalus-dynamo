@@ -51,32 +51,24 @@ encoder and MTP disabled. [Spark recipe](../../values/qwen/qwen3-8-flash-next-nv
 
 ## Live validation: 2026-10-16
 
-The October run used four sequence slots, a fixed 262,144-token limit and
-piecewise graph capture on `daedalus-06` in namespace `daedalus-dynamo`, context
-`kubernetes-admin@kubernetes`. The final worker image was
-`1.5.1-vllm0.31.0-2`, digest
-`sha256:88cb3d3b82a43416c711caf1f51873cd6c8b1e189ea865ffd1e38be5ce102c68`.
-The downloaded checkpoint revision is
-`fc694b54fb0174e0913e6adf86691ef85a4ead47`.
+On one GB10, `1.5.1-vllm0.31.0-2` used four sequence slots, a fixed
+262,144-token window and piecewise CUDA graphs. The worker image digest was
+`sha256:88cb3d3b82a43416c711caf1f51873cd6c8b1e189ea865ffd1e38be5ce102c68`
+and the checkpoint revision was `fc694b54fb0174e0913e6adf86691ef85a4ead47`.
 
-| Check | Observed result |
+| Measurement | Result |
 | --- | --- |
-| Repository tests | 49 passed; Helm lint and server-side dry-run passed |
-| Placement and readiness | Frontend, ModelExpress, Redis and one GB10 worker Ready on Spark |
-| Model residency | vLLM reported 73.04 GiB model memory; 47.7 GiB PLE table mapped from disk |
-| Graphs and KV | Piecewise capture succeeded; 8 GiB KV pool, 589,119 token capacity |
-| OpenAI APIs | Catalog, chat, streamed chat, tool call plus tool result, Responses passed |
-| Concurrent prefix reuse | Three parallel retrievals returned the correct answer; 9,408 cached tokens observed |
-| Long-context retrieval | 250,001 input tokens, correct 8-token answer, 102.64 seconds through the direct frontend |
-| Shared gateway | Model advertised; chat and Responses passed at `http://192.168.1.11:32359` |
+| Model residency | 73.04 GiB resident model memory and a 47.7 GiB PLE table mapped from disk |
+| KV capacity after piecewise graph capture | 589,119 tokens in an 8 GiB pool |
+| Concurrent prefix reuse | Three concurrent retrievals succeeded with 9,408 cached tokens |
+| Long-context retrieval through the frontend | 250,001 input tokens and a correct eight-token answer in 102.64 seconds |
 
-The worker had zero restarts. The node had no swap and retained about 20 GiB
-of available memory during the long request. The longest input tested was
-250,001 tokens. The measured KV capacity could hold about 2.25 full-length
-contexts, so four such requests would have needed queuing or preemption.
-The run recorded functional checks rather than production throughput or
-accuracy. Its evidence directory was `artifacts/qwen38-flash-next-gb10/`, which
-Git ignores.
+The KV pool could hold about 2.25 full-length contexts. Four requests at that
+length would require queuing or preemption. The node had about 20 GiB available
+during the long request with swap disabled. The frontend handled streamed chat
+and tool-result continuations, and the shared gateway served catalog, chat and
+Responses requests. These functional checks did not measure production throughput
+or accuracy. The original results are under `artifacts/qwen38-flash-next-gb10/`.
 
 ## Build and check the current recipe
 

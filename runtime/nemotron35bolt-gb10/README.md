@@ -5,8 +5,7 @@ uses the NVIDIA Spark runtime and a pinned LiLiCorr DFlash draft. Its tuning
 layer sets FP8 KV, 64-token prefix matching and automatic context sizing.
 [Resolved settings source](../../values/nvidia/nvidia-nemotron-3-5-bolt-74b-a9b-24gb/dgx-spark/_tuning.yaml)
 
-This directory contains a separate runtime used in the October 2026 cache
-investigation. Its Dockerfile pins vLLM `0.32.0rc1.dev100+g77154ca61`, Dynamo
+The October 2026 cache tests used a separate runtime. Its Dockerfile pins vLLM `0.32.0rc1.dev100+g77154ca61`, Dynamo
 `1.6.1`, ModelExpress `0.7.0` and b12x `1.5.1`. The earlier deployment values
 are kept as a [regression fixture](../../tests/fixtures/retired-values/nemotron35bolt-gb10.yaml).
 
@@ -18,15 +17,12 @@ Removing the draft's sliding-window cache group allowed finer-grained reuse.
 Without an explicit prefix-match unit the remaining groups would have used
 block-sized prefix hashes.
 
-Helm revision 7 deployed the cache configuration on October 26; revision 10
-upgraded Dynamo on October 27 while retaining these engine settings. The October 26
-resolved cache groups were six 4,224-token groups with 16-token prefix matching. A five-turn
-replay reused 29,680 of 45,185 prompt tokens (65.69%). An identical repeated
-long prompt reused 8,752 of 8,756 tokens, and a constrained reference-number
-answer was correct on both cold and warm calls. Exact open-ended reasoning
-output was not byte-identical; numerical equivalence is not established by
-these functional checks. The full AIPerf workload has not yet been rerun.
-The original deployment report was kept in the operator’s local artifacts.
+On October 26 the non-speculative worker used six 4,224-token cache groups
+with 16-token prefix matching. A five-turn replay reused 29,680 of 45,185 prompt
+tokens (65.69%). Repeating a long prompt reused 8,752 of 8,756 tokens.
+Both cold and warm calls retrieved the requested number, although open-ended
+reasoning differed. The checks did not establish numerical equivalence or
+measure hit rates on the full AIPerf workload.
 
 ## Stable Dynamo generation compatibility
 
@@ -40,10 +36,10 @@ versions and the original source hash, which is unchanged in the published
 Dynamo vLLM entrypoint afterward. This image supports this Bolt generation
 profile; its multiprocess embedding path is not supported.
 
-The October 27 upgrade passed Chat Completions, Responses, streaming tools,
-strict empty-argument tool choices, and tool result round trips through the
-authenticated LAN gateway. These checks do not replace the previous long-context
-or performance qualification. The timing and cache results above came from the earlier configuration.
+The October 27 Dynamo upgrade retained those engine settings and passed chat
+and Responses checks through the authenticated LAN gateway, including streamed
+tools, strict empty-argument calls and tool-result continuations. The cache and
+long-context measurements apply to the earlier build.
 
 ## Mamba prefill checkpoint correction
 
@@ -62,8 +58,8 @@ use the Mamba block size. The patch changes that method to read
 `cache_config.mamba_block_size`. The pinned model runner already uses the
 correct Mamba size when restoring state; it needs no corresponding seed fix.
 
-This is visible with the profile's `--long-prefill-token-threshold 1024`.
-For a 9,034-token prompt, the installed method never ends a chunk at its
+With `--long-prefill-token-threshold 1024` and a 9,034-token prompt, the
+installed method never ends a chunk at its
 9,008-token reusable checkpoint and incorrectly skips the split that would
 make it available. The allocator's actual checkpoint predicate rejects export
 from the final chunk. With the patch, the scheduler ends a chunk at 9,008 and
@@ -78,9 +74,8 @@ Dynamo frontend directly, isolating the failure below the benchmark client.
 The Dockerfile applies the correction during image construction. The patch
 requires the audited vLLM version and SHA-256 of the original scheduler source
 and refuses unexpected upstream code. Rebuild under a new image tag before
-selecting the new image in the serving profile. Helm revision 6 originally
-deployed image tag `1.6.0dev20261019-vllm77154ca-mamba-prefill-20261026-2`
-on October 26. The Dockerfile in this directory retains that scheduler patch.
+selecting the new image in the serving profile. The October 26 deployment used
+`1.6.0dev20261019-vllm77154ca-mamba-prefill-20261026-2`.
 
 Run the CPU regression checks with:
 
@@ -92,21 +87,15 @@ The fixture contains the installed scheduler method and checkpoint predicates
 from the pinned vLLM revision. The tests reproduce missing checkpoints across
 all five diagnostic prompt lengths before the correction, verify checkpoint
 availability afterward, and preserve behavior when cache-group sizes agree.
-The patch was also checked in memory against the running worker's full source,
-including its version and source hash, without modifying the worker.
 
 These checks cover checkpoint scheduling with a compatible cache manager.
 The previous DFlash configuration used `SlidingWindowManager`, which explicitly disables
 fine-grained hits. That forced a 17,984-token reuse alignment, above the default
-benchmark prompt lengths. Live repeat tests after the scheduler-only deployment still reported
-zero cache hits; this patch alone does not resolve that independent restriction.
-A regression test covers the sliding-window fallback explicitly. Those earlier
-probes did not produce a cache hit; the subsequent non-speculative deployment
-and functional cache checks are described above. Do not assume the modeled
+benchmark prompt lengths. Repeated requests after the scheduler-only deployment still yielded zero
+cache hits. A regression test covers this sliding-window fallback. The subsequent non-speculative deployment passed the functional cache checks. Do not assume the modeled
 70.23% equals the eventual full-run hit ratio:
 chat serialization, block granularity, retained states, and concurrent traffic
-still affect it. The investigation does not justify disabling reasoning or
-changing the workload to hide the runtime failure.
+still affect it. Changing reasoning settings or the workload would obscure whether the fix improves reuse.
 
 The original investigation files were kept under the operator’s local
 `artifacts/kv-cache-review-20261026/investigation/` directory.

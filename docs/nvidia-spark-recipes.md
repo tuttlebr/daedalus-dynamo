@@ -132,15 +132,8 @@ the catalog in isolation to protect those settings and other hardware profiles.
 The generic AISimulate adapter explicitly declines these specialized profiles,
 including when an older generic result exists at the same output path.
 
-The November 1 review linted the 42 Spark recipes then in the catalog and checked
-the rendered frontend and worker Bash for all 12 NVIDIA profiles. Nine NVIDIA
-conformance tests, seven portability tests and six Dockerfile build checks passed,
-as did Python compilation, repository hygiene and secret checks. The full suite
-reported the same 22 failures and three errors as a clean copy of the previous
-commit. Ruff was unavailable. Image installation, model loading and GPU behavior
-require separate checks.
+The catalog and shell tests cover rendered configuration. Qualify each selected
+image on a GB10 for installation, model loading and GPU behavior.
 
-The pre-change local configuration backup is
-`artifacts/nvidia-spark-implementation-20261101/before.tar.gz`. It includes the
-values, chart, generator, simulation adapter, catalog and earlier recipe docs.
-No live backup or rollback was needed because no live configuration changed.
+Before changing catalog inputs, back up the values, chart, generator,
+simulation adapter, catalog and recipe documentation.

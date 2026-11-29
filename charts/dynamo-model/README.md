@@ -21,13 +21,11 @@ It owns one immutable ConfigMap, `dynamo-modelexpress-runtime-v1`, containing
 Each ModelExpress pod passes model ID, pinned revision, cache location, Redis
 endpoint and download policy as environment variables. Its worker mounts the
 same scripts and waits for that exact revision's completion marker. A failed
-download cannot publish an older snapshot. Separate per-recipe PVCs and Redis
-services retain model isolation; sharing code does not require sharing caches.
+download cannot publish an older snapshot. Each recipe has its own cache PVC and Redis service.
 
 The script contract uses ordinary pod volumes, mounts and environment variables.
-It can also be mounted by a hand-authored DGD or a future API's pod template.
-It is not automatically injected into arbitrary DGDs. ConfigMaps are namespaced;
-install one copy in each namespace that needs it. Version the name when changing
+To use the scripts in a hand-authored DGD or a future API’s pod template,
+mount them explicitly. Install the ConfigMap once in each namespace that uses it. Version the name when changing
 an immutable script contract, and migrate consumers deliberately.
 
 An empty `modelexpress.runtimeConfigMap` retains the historical inline startup

@@ -8,9 +8,8 @@ encoder enabled and disabled speculation, MTP, Planner and scaling. Both roles
 allowed 120 seconds for health requests during long prefills.
 
 The trial chose BF16 KV because the FP8 checkpoint lacked calibrated KV-scale
-tensors. The startup gate called for at least 131,072 usable tokens. Measuring
-four concurrent requests at that length required a separate capacity check on
-`daedalus-03`.
+tensors. The startup gate called for at least 131,072 usable tokens. Four concurrent requests at that length required a separate capacity check on
+the L40S.
 
 The post-renderer loads the retained snapshot offline and keeps ModelExpress
 on its original cache. Its startup check

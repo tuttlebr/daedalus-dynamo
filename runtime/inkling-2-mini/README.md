@@ -2,7 +2,7 @@
 
 ## One GB10 with SGLang
 
-Use the compact profile on Daedalus. It builds a Linux ARM64 image for a CPU frontend and one aggregated SGLang worker on one DGX Spark GB10. Tensor, pipeline, data and expert parallelism are all one. Both roles use the Dynamo adapter bundled with the pinned Inkling SGLang image.
+For a single DGX Spark GB10 on Daedalus, use the compact profile. It builds a Linux ARM64 image for a CPU frontend and an aggregated SGLang worker. Tensor, pipeline, data and expert parallelism are all one. Both roles use the Dynamo adapter bundled with the pinned Inkling SGLang image.
 
 Run these commands from the repository root.
 
@@ -30,17 +30,21 @@ A rollout uses the repository’s ModelExpress startup ConfigMap and the release
 
 ### GB10 validation on Daedalus
 
-For a deployment probe that expects exactly one named tool call, set
-`parallel_tool_calls: false` on that request. A November 24 capture from the
-GB10 frontend returned two calls to the named function and finished with
-`tool_calls`. To verify parallel calls, request two independent lookups, return
-a distinct result for each call ID, and check that the continuation uses both.
-Check the continuation even when single-call selection passes. The recorded
-trials also saw an intermittent failure to use the tool result.
+For exactly one named tool call, set `parallel_tool_calls: false`. With parallel
+calls enabled, the GB10 frontend can return more than one call to the named
+function. Return a distinct result for each call ID and check the continuation.
+In the GB10 trials, it sometimes ignored the tool result.
 
-On 2026-11-24, two temporary pods on `daedalus-06` ran the bundled Dynamo modules with the two build fixes. The frontend had no GPU device and the worker had one GB10. Their TCP request path returned `27` for the subtraction fixture and `red` for the image fixture. Streaming returned the tool call `lookup_color({"name":"red"})`. The completions endpoint accepted 262,143 uncached prompt IDs and generated one token in 169.73 s. The probes used the existing pinned checkpoint and file discovery. Kubernetes also accepted the rendered graph in a server-side dry run. An operator-managed rollout with ModelExpress is a separate qualification step.
+The single-GB10 build handled text, images and streamed tool calls over TCP
+with file discovery. At a 262,144-token window, a request with 262,143 uncached
+input tokens and one output token took 169.73 s. This check did not exercise
+the operator-managed ModelExpress rollout.
 
-On 2026-11-25, the production Dynamo frontend served 49 matched AgentX turns at session concurrency one with each capacity. Client p95 time to first token was 12.99 s at 262,144 tokens and 12.92 s at 524,288 tokens. The temporary 524K worker also returned the correct lookup for 524,287 uncached prompt tokens plus one output token in 631.9 s. The measurement is recorded in `Inkling-2-Mini/sglang/CONTEXT-524K.md` in the separate `kernel-optimization` checkout.
+At AgentX session concurrency one, the production frontend served 49 matched
+turns per window. Client p95 time to first token was 12.99 s at 262,144 tokens
+and 12.92 s at 524,288 tokens. A retrieval with 524,287 uncached input tokens
+and one output token took 631.9 s on the 524K worker. See
+`Inkling-2-Mini/sglang/CONTEXT-524K.md` in the `kernel-optimization` checkout.
 
 The standalone SGLang reference measured 11.67 s and 11.76 s p95 time to first token at AgentX session concurrency one. The workload and settings are in that checkout’s `Inkling-2-Mini/sglang/RESULTS.md`. [SGLang model recipe](https://docs.sglang.io/cookbook/autoregressive/ThinkingMachines/Inkling-2-Mini)
 
@@ -60,6 +64,8 @@ make build "$profile"
 
 The build installs the pinned amd64 Dynamo adapter and runtime `1.8.0.dev20261125`. It adapts the frontend output processor to the pinned vLLM API and defers imports used by Dynamo's optional benchmark scheduler. Image requests use text-prefix routing because this Dynamo runtime expects an unprefixed image digest and vLLM 0.34 supplies tagged media cache keys. Publish this image to the configured registry before deploying the release.
 
-Helm lint and Kubernetes server-side validation passed. In the built image, the worker parsed the rendered engine arguments and the CPU frontend loaded the checkpoint's tokenizer and parsers. The frontend processed text and image requests, accepted an automatic tool definition and streamed responses from a simulated worker.
-
-On 2026-11-26 UTC, Helm revision 2 ran the TP2 worker on `daedalus-03`. The Dynamo frontend advertised 524,288 tokens. A request with 524,287 uncached prompt tokens retrieved the expected code (`641`) in one output token in 84.6 seconds. A non-node LAN client on `daedalus-07` also completed a streaming chat through the existing Switchyard NodePort 30260.
+The image's frontend tests covered text, image input, automatic tool definitions
+and streaming against a simulated worker. In the deployed TP2 configuration,
+the frontend advertised 524,288 tokens. It retrieved the requested value from
+524,287 uncached input tokens in one output token in 84.6 seconds. Streaming
+chat also worked through Switchyard from a non-node LAN client.

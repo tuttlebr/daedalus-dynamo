@@ -1,13 +1,13 @@
 # Qwen3.6 FP8 on one L40S
 
-This directory contains the cache and frontend adapters for an earlier
-same-release staging trial. The FP8 values now live in the regression fixtures.
+The cache and frontend adapters supported an earlier same-release staging trial.
+Its FP8 values are regression fixtures.
 Use `make models` in the Dynamo checkout to select a deployable recipe.
 [Retired values](../../tests/fixtures/retired-values/staging/qwen36-35b-fp8-l40s.yaml) · [Recipe guide](../../docs/model-recipes.md)
 
 ## Cache and runtime
 
-The trial used one L40S on `daedalus-03` and kept the
+The trial used one L40S and kept the
 `qwen38-27b-vllm-l40s-frontend` Service. The post-renderer configures the official
 `Qwen/Qwen3.6-35B-A3B-FP8` checkpoint with the previous
 `Qwen/Qwen3.8-27B-FP8` name as a compatibility alias. The two names select the
@@ -52,10 +52,10 @@ It also accepts the original blank-line form. A frontend ConfigMap supplies the
 wrapper. A launcher-only change can be checked against the saved worker UID,
 without scheduling another GPU or reloading the weights.
 
-The October 27 trial passed automatic, required and named empty-argument calls,
-streaming calls and tool-result round trips through Chat and Responses. The
-record includes the non-node LAN gateway check. Read the original report from
-the Dynamo checkout with `git show d8fba45:docs/stack-upgrade-20261027.md`.
+The staging trial exercised automatic, required and named empty-argument calls,
+streaming calls and tool-result continuations through Chat and Responses,
+including the gateway path from a non-node LAN client. For the October 27
+results, run `git show d8fba45:docs/stack-upgrade-20261027.md`.
 
 For a future same-release transition, save the active values, manifests, model
 aliases and claim identities before draining the occupied GPU. Use the saved

@@ -45,8 +45,8 @@ identity is not available from these metric families.
 
 Latency and sequence-length summaries use counter increases over the selected
 range, weighted by observations. Idle time contributes no requests or tokens
-to those populations. p95s are calculated from bucket increases, rather than
-averaging previously calculated percentiles. Histograms use their own counts:
+to those populations. The dashboard computes p95 from histogram bucket increases.
+Histograms use their own counts:
 TTFT/input length can be observed before a request finishes, whereas output
 length is recorded at completion. ITL follows the frontend's token-weighted
 stream/chunk observation semantics. Input length includes cached prompt tokens.
@@ -65,8 +65,8 @@ replicas. Bucket resolution and small observation populations limit p95 accuracy
 
 KV occupancy is the equal-weight mean across observed worker DP ranks at each
 sample. The `_percent` metric is a fraction and is formatted as a percentage.
-This is occupancy, not cache hit rate. Its temporal p95 describes the deployment
-mean, rather than the busiest individual rank or a per-request percentile.
+The temporal p95 summarizes the deployment’s mean occupancy across samples.
+A busy rank can exceed that value. See prefix cache reuse for hit rate.
 
 **Prefix Cache Reuse (vLLM)** uses `vllm:prefix_cache_hits_total` divided by
 `vllm:prefix_cache_queries_total`, with counter increases calculated before

@@ -124,14 +124,12 @@ image; it needs only CPU and the cached tokenizer.
 See the [deployment investigation](investigations/muse-glimmer-vlm-2026-11-01.md)
 for the failure mechanism, live validation and rollback instructions.
 
-Muse Spark was GPU smoke-tested on 2026-10-30 with a fixed context: `/v1/models` reported a 32,768-token
-window; short chat and a 31,083-input-token chat request returned the expected
-answer with reasoning separated. The long request took 55.47 seconds and generated
-145 tokens. The worker remained Ready with zero restarts. These are functional
-checks on the text-only recipe, not multimodal or throughput qualification. Logs,
-responses, validation metadata and rollback are in `artifacts/muse-spark-20261030/`.
-That evidence applies to the earlier fixed limit; the new automatic-context
-configuration has not been GPU smoke-tested or deployed as part of this change.
+On October 30, the fixed-context Muse Spark frontend advertised 32,768 tokens
+through `/v1/models`. It handled short chat and a 31,083-token input with
+reasoning separated, generating 145 output tokens in 55.47 seconds on the
+long request. This text-only test covered the fixed limit. It did not qualify
+multimodal input, throughput or the automatic-context recipe. Logs and
+rollback instructions are under `artifacts/muse-spark-20261030/`.
 
 To add a future model, create a model definition inheriting `../../_shared/vllm.yaml`,
 then a hardware recipe inheriting `../model.yaml` and the hardware layer. Set unique
@@ -150,10 +148,9 @@ automatically inject itself into DGDs created outside this chart.
 
 A two-GPU recipe allocates both GPUs in one worker pod. There is no Ray cluster,
 node-spanning pipeline, disaggregation, expert-parallel group or autoscaling.
-The hardware inventory initially had only one free L40S and no free L40S pair;
-other applications own GPUs independently of the retired Dynamo releases.
-Check current allocations before deploying. Node counts are capacity, not a promise
-that those GPUs are free.
+Only one L40S was free in the initial inventory. Other applications also
+allocate these GPUs. Before deploying TP2, check for two free L40S devices
+on the same node.
 
 Resident-fit screening uses actual HF safetensors shard sizes divided by TP,
 4 GiB per rank for runtime/repacking/auxiliary tensors, and BF16 KV storage for
@@ -219,30 +216,20 @@ python3 scripts/simulate_model_catalog.py --output artifacts/another-simulation-
 
 The runner caches outcomes in its output directory. Use a new directory after
 changing recipes or the image; `--image` can select a different pinned Planner.
-Published version metadata in the current report describes the recorded run.
+Use the version metadata in each report to identify its Planner build.
 
 ## Validation and retirement
 
-The October 30 portability review rendered all 114 recipes then in the catalog.
-Representative shared ConfigMaps and graphs passed the Kubernetes server-side
-dry run. Before the old values paths were removed, all 18 historical profiles
-rendered the same objects as their saved counterparts. The runtime tests cover
-revision markers, failed downloads and model-scoped Redis cleanup. Catalog
-tests cover inheritance, unique names, single-node GPU limits and revision pins.
+Use `make models` for the deployable catalog and `make check-recipe "$recipe"`
+to lint and render a selected entry. The runtime tests cover revision markers,
+failed downloads and model-scoped Redis cleanup. The catalog tests check
+inheritance, unique names, single-node GPU limits and revision pins. Retired
+profiles remain available as regression fixtures.
 
-The 128-test suite at that revision had 22 failing assertions and three errors,
-mostly in checks that paired old values with newer runtimes. Those profiles now
-live in regression fixtures. Use `make models` for today's catalog and
-`make check-recipe "$recipe"` to lint and render a selected entry.
-
-The October 30 uninstall removed the Bolt and private Super Helm releases and
-their graphs, pods, deployments and Services. All 15 PVCs kept their UIDs, and
-the three claims from those releases were Bound afterward. The gateway and
-HTTPRoute specifications stayed in place. The gateway and catalog deployments
-were available, and an unauthenticated HTTPS request from a cluster node
-returned 401. The check covered that node's network path. The retired backends
-had no serving workers after removal, and the replay script no longer recreated
-them.
+Retiring Bolt and private Super on October 30 removed their serving workloads
+and Services. The gateway and HTTPRoutes remained in place. The three claims
+for those releases stayed Bound and all 15 PVCs retained their UIDs. The
+replay script no longer recreates the retired backends.
 
 Release values, manifests and final-state evidence are saved in
 `artifacts/portability-20261030/teardown/`. Its `rollback.sh` restores the exact saved
