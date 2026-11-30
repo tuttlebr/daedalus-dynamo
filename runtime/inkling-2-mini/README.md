@@ -69,3 +69,29 @@ and streaming against a simulated worker. In the deployed TP2 configuration,
 the frontend advertised 524,288 tokens. It retrieved the requested value from
 524,287 uncached input tokens in one output token in 84.6 seconds. Streaming
 chat also worked through Switchyard from a non-node LAN client.
+
+## Measuring suffix reuse after context edits
+
+The [context edit measurement](../../scripts/measure_context_edits.py) accepts
+one JSON object per request, including turns without edits. Supply a `case`
+label and three arrays of rendered token IDs. `previous` is the preceding input
+on the same worker and cache scope, or an empty array on a cold turn.
+`before_edit` restores the newly archived receipts in the current request.
+`after_edit` is the request the backend actually received. Keep the current
+schemas, steering and new results identical in the two versions.
+
+For text Chat payloads, supply the local checkpoint directory and use `null` for
+a cold previous request. Pass the same template kwargs as the serving frontend.
+
+```bash
+python3 scripts/measure_context_edits.py --tokenizer /path/to/pinned/snapshot synthetic-chat.jsonl
+```
+
+The denominator counts prefilled tokens under ideal prefix reuse of the previous
+input. The aligned count credits the part of the unchanged suffix already present
+at its original location. The ceiling allows its longest matching contiguous
+token sequence anywhere in that input, including coincidental matches. A changed
+tool menu can separate the two counts. The estimate assumes one resident prior
+input and excludes generated tokens, block alignment and eviction. To measure
+actual savings, compare engine counters, exact answers and time to completion
+on matched workers with the same placement and load.
