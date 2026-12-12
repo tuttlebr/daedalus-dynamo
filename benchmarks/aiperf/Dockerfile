@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:0.10.4-python3.12-trixie-slim
+FROM ghcr.io/astral-sh/uv:0.13.15-python3.12-trixie-slim
 
 LABEL org.opencontainers.image.title="Daedalus Dynamo AIPerf client" \
       org.opencontainers.image.description="Multi-turn prefix-reuse benchmark for inference-gateway models" \
