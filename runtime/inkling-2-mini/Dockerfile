@@ -2,7 +2,7 @@ ARG BASE_IMAGE=docker.io/lmsysorg/sglang@sha256:bc811ac7ac68c6fca116a49750baca81
 FROM --platform=linux/arm64 ${BASE_IMAGE} AS runtime_arm64
 
 # Apply the two source fixes on the builder CPU, including on amd64 workstations.
-FROM --platform=$BUILDPLATFORM busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec AS patcher
+FROM --platform=$BUILDPLATFORM busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4 AS patcher
 WORKDIR /src
 COPY --from=runtime_arm64 /sgl-workspace/sglang/python/sglang/srt/utils/log_utils.py utils/log_utils.py
 COPY --from=runtime_arm64 /sgl-workspace/sglang/python/sglang/srt/multimodal/inkling2/processor.py multimodal/inkling2/processor.py
