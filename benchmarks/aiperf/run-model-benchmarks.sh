@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-readonly EXPECTED_AIPERF_VERSION="0.13.0"
-readonly AIPERF_SOURCE_COMMIT="794f8bb75f8582f22e412d7e650fc71ca2a3d21a"
+readonly EXPECTED_AIPERF_VERSION="0.15.0"
+readonly AIPERF_SOURCE_COMMIT="d0bc7f36a578db20ecffea175d90e47e1e77b519"
 readonly MOONCAKE_BLOCK_SIZE="512"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"

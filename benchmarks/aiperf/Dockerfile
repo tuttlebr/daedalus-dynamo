@@ -2,8 +2,8 @@ FROM ghcr.io/astral-sh/uv:0.10.4-python3.12-trixie-slim
 
 LABEL org.opencontainers.image.title="Daedalus Dynamo AIPerf client" \
       org.opencontainers.image.description="Multi-turn prefix-reuse benchmark for inference-gateway models" \
-      org.opencontainers.image.version="0.13.0" \
-      io.daedalus.aiperf.source-commit="794f8bb75f8582f22e412d7e650fc71ca2a3d21a"
+      org.opencontainers.image.version="0.15.0" \
+      io.daedalus.aiperf.source-commit="d0bc7f36a578db20ecffea175d90e47e1e77b519"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \

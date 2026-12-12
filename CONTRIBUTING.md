@@ -32,8 +32,8 @@ worker and frontend. Report measured performance only for hardware you ran.
 
 See [local validation](README.md#local-validation-and-git-hygiene) for the
 full suite and credential guard. The [source checks](.github/workflows/ci.yml)
-run the three focused suites on pushes to main and pull requests. Starting
-the workflow manually also runs the full suite. Keep model caches and
+run the full suite on pushes to main and pull requests. Install `promtool`
+locally to include the dashboard query tests. Keep model caches and
 rendered Secrets out of Git. Deployment and endpoint probes require a separate operator decision.
 
 ## Working together

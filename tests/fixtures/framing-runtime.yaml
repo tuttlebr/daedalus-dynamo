@@ -1,0 +1,6 @@
+# Apply the post-renderer's pinned runtime on top of the archived model settings.
+model:
+  image: &runtime nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1@sha256:5899e7bdd3528ab09a17ec87e2abe1949f8a0386a0a49f3b24dbd52d8211dc5d
+  runtimeVersionOverride: "1.6.1"
+frontend:
+  image: *runtime

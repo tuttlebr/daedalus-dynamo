@@ -15,6 +15,7 @@ from model_values import resolve, values_path  # noqa: E402
 
 CHART = ROOT / "charts/dynamo-model"
 BOLT = ROOT / "tests/fixtures/retired-values/nemotron35bolt-gb10.yaml"
+LONG_WINDOW = {BOLT, BOLT.parent / "staging/nemotron35super-gb10.yaml"}
 PROFILES = sorted(
     path
     for path in (ROOT / "tests/fixtures/retired-values").rglob("*.yaml")
@@ -58,9 +59,9 @@ def worker(documents, profile):
 
 
 class WorkerLivenessProbeTests(unittest.TestCase):
-    def test_only_bolt_extends_failure_window_and_all_other_fields_are_preserved(self):
+    def test_bolt_and_staged_super_extend_only_the_failure_window(self):
         self.assertTrue(PROFILES)
-        self.assertIn(BOLT, PROFILES)
+        self.assertTrue(LONG_WINDOW.issubset(PROFILES))
         for profile in PROFILES:
             with self.subTest(profile=str(profile.relative_to(ROOT))):
                 proposed = objects(render(profile))
@@ -72,7 +73,7 @@ class WorkerLivenessProbeTests(unittest.TestCase):
                         "httpGet": {"path": "/live", "port": "system"},
                         "periodSeconds": 10,
                         "timeoutSeconds": 5,
-                        "failureThreshold": 30 if profile == BOLT else 6,
+                        "failureThreshold": 30 if profile in LONG_WINDOW else 6,
                     },
                 )
                 self.assertEqual(

@@ -13,29 +13,26 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "charts" / "dynamo-model"
 MODEL_VALUES = sorted((ROOT / "tests/fixtures/retired-values").glob("*.yaml"))
-SHARED_RUNTIME_IMAGE = (
-    "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1"
-)
-GB10_RUNTIME_IMAGE = "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1"
+# These are historical inputs to the chart, independent of the active recipe catalog.
+SHARED_RUNTIME_IMAGE = "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.0"
+GB10_RUNTIME_IMAGE = SHARED_RUNTIME_IMAGE
 QWEN38_L40S_RUNTIME_IMAGE = (
-    "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1@sha256:"
-    "5899e7bdd3528ab09a17ec87e2abe1949f8a0386a0a49f3b24dbd52d8211dc5d"
+    "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.0@sha256:"
+    "c957d97ccb8b225d7671f39afc6b340d910f0c58f8d17837cce6078c77344cd0"
 )
 QWEN38_GB10_RUNTIME_IMAGE = (
     "daedalus.ddns.me:5050/btuttle/daedalus-dynamo-qwen38-gb10:"
-    "1.6.1-vllm0.31.0-1"
+    "1.5.1-vllm0.31.0-2"
 )
 NEMOTRON35_BOLT_RUNTIME_IMAGE = (
     "daedalus.ddns.me:5050/btuttle/daedalus-dynamo-nemotron35bolt-gb10:"
-    "1.6.1-vllm77154ca-mamba-prefill-20261028"
+    "1.6.0-vllm77154ca-mamba-prefill-20261027-compat1"
 )
 NEMOTRON35_LIGHTNING_RUNTIME_IMAGE = (
-    "nvcr.io/nvidia/ai-dynamo/vllm-runtime:"
-    "1.6.1"
+    "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.5.0-nemotron-3.5-lightning-dev.1"
 )
 MUSE_GLIMMER_RUNTIME_IMAGE = (
-    "nvcr.io/nvidia/ai-dynamo/vllm-runtime:"
-    "1.6.1"
+    "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.5.0-deepseek-v4-pro-0813-dev.1"
 )
 
 
@@ -206,7 +203,11 @@ class ModelChartRenderTests(unittest.TestCase):
         self.assertEqual(gpu_memory["values"], ["40959"])
 
     def test_qwen38_27b_l40s_is_a_pinned_fixed_text_only_tp1_release(self) -> None:
-        documents = render(ROOT / "tests/fixtures/retired-values" / "qwen38-27b-l40s.yaml")
+        profile = ROOT / "tests/fixtures/retired-values" / "qwen38-27b-l40s.yaml"
+        # The archived release is scaled down. Test both that state and a TP1 start.
+        parked = next(doc for doc in render(profile) if doc["kind"] == "DynamoGraphDeployment")
+        self.assertEqual(parked["spec"]["services"]["VllmWorker"]["replicas"], 0)
+        documents = render(profile, set_strings={"worker.replicas": "1"})
         deployment = next(
             document
             for document in documents
@@ -227,7 +228,7 @@ class ModelChartRenderTests(unittest.TestCase):
         self.assertEqual(worker["resources"]["requests"]["memory"], "48Gi")
         for component in ("Frontend", "VllmWorker"):
             service = services[component]
-            self.assertEqual(service["runtimeVersionOverride"], "1.6.1")
+            self.assertEqual(service["runtimeVersionOverride"], "1.6.0")
             self.assertEqual(
                 service["extraPodSpec"]["mainContainer"]["image"],
                 QWEN38_L40S_RUNTIME_IMAGE,
@@ -536,9 +537,9 @@ class ModelChartRenderTests(unittest.TestCase):
                                "value": "true", "effect": "NoSchedule"},
                               services[name]["extraPodSpec"]["tolerations"])
         for name in ("Frontend", "VllmWorker"):
-            self.assertEqual(services[name]["runtimeVersionOverride"], "1.6.1")
+            self.assertEqual(services[name]["runtimeVersionOverride"], "1.5.1")
         self.assertEqual(services["Frontend"]["extraPodSpec"]["mainContainer"]["image"],
-                         "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1")
+                         "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.5.1")
         self.assertEqual(services["VllmWorker"]["extraPodSpec"]["mainContainer"]["image"],
                          QWEN38_GB10_RUNTIME_IMAGE)
         cache = next(d for d in documents if d["kind"] == "PersistentVolumeClaim"

@@ -336,7 +336,7 @@ that service. Unset `OPENAI_API_KEY` when finished.
 
 ## Agentic Gateway Performance Evaluation
 
-Run the pinned AIPerf 0.13.0 multi-turn workload against every model currently
+Run the pinned AIPerf 0.15.0 multi-turn workload against every model currently
 advertised by the in-cluster gateway:
 
 ```bash
@@ -370,7 +370,7 @@ Reuse an image that is already available to the cluster with:
 
 ```bash
 AIPERF_SKIP_BUILD=1 AIPERF_SKIP_PUSH=1 \
-  AIPERF_IMAGE=registry.example.com/daedalus/aiperf:0.13.0 \
+  AIPERF_IMAGE=registry.example.com/daedalus/aiperf:0.15.0 \
   make benchmark-agentic
 ```
 

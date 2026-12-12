@@ -28,14 +28,12 @@ jobs:
         with:
           version: v3.17.2
       - run: python -m pip install PyYAML==6.0.2
-      - name: Check recipe portability, Spark profiles and model cache
+      - name: Run chart, recipe, runtime and PromQL regressions
         run: |
-          python -m unittest discover -s tests -p test_recipe_portability.py
-          python -m unittest discover -s tests -p test_nvidia_spark_recipes.py
-          python -m unittest discover -s tests -p test_model_cache_runtime.py
-      - name: Run all chart and runtime regressions on request
-        if: github.event_name == 'workflow_dispatch'
-        run: python -m unittest discover -s tests
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends prometheus
+          command -v promtool
+          python -m unittest discover -s tests
 
   source-security:
     runs-on: ubuntu-latest

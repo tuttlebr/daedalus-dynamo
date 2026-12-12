@@ -50,6 +50,8 @@ def render(values: Path) -> list[dict]:
             "daedalus-dynamo",
             "--values",
             str(values),
+            "--values",
+            str(ROOT / "tests/fixtures/framing-runtime.yaml"),
         ],
         cwd=ROOT,
         capture_output=True,

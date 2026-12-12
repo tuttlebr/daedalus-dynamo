@@ -36,7 +36,8 @@ class DenseStagingTests(unittest.TestCase):
         raw = subprocess.check_output(
             ["helm", "template", "qwen38-27b-l40s", "charts/dynamo-model",
              "-n", "daedalus-dynamo", "-f", "tests/fixtures/retired-values/qwen38-27b-l40s.yaml",
-             "-f", "tests/fixtures/retired-values/staging/qwen38-27b-bf16kv-l40s.yaml"],
+             "-f", "tests/fixtures/retired-values/staging/qwen38-27b-bf16kv-l40s.yaml",
+             "-f", "tests/fixtures/framing-runtime.yaml"],
             cwd=ROOT, text=True, timeout=20,
         )
         cls.baseline = [item for item in yaml.safe_load_all(raw) if item]

@@ -146,8 +146,8 @@ python3 "$candidate_dir/build-efficiency-dashboard.py"
 ```
 
 Run the dashboard checks with `promtool` on `PATH`, or set `PROMTOOL` to its
-executable. The artifact equality test currently fails on the format and time
-range differences.
+executable. The test compares the panels, query expressions, legends and query
+modes across both dashboard formats. It checks the six-hour default separately.
 
 ```bash
 python3 -m unittest discover \

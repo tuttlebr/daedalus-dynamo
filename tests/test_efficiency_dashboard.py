@@ -58,9 +58,27 @@ def expected(expression: str, value: float | None, deployment: str = "alpha", ac
 
 
 class DashboardArtifactTests(unittest.TestCase):
-    def test_import_artifact_matches_generator(self) -> None:
+    def test_grafana_v2_panels_match_classic_queries(self) -> None:
         artifact = SOURCE.with_name("dynamo-efficiency-dashboard.json")
-        self.assertEqual(json.loads(artifact.read_text()), dashboard.build_dashboard())
+        shipped = json.loads(artifact.read_text())
+        classic = dashboard.build_dashboard()
+        self.assertEqual(shipped["apiVersion"], "dashboard.grafana.app/v2")
+        self.assertEqual(shipped["metadata"]["name"], classic["uid"])
+        self.assertEqual(shipped["spec"]["timeSettings"]["from"], "now-6h")
+        panels = {p["id"]: p for p in classic["panels"] if "targets" in p}
+        elements = shipped["spec"]["elements"]
+        self.assertEqual(set(elements), {f"panel-{key}" for key in panels})
+        for key, panel in panels.items():
+            with self.subTest(panel=key):
+                spec = elements[f"panel-{key}"]["spec"]
+                self.assertEqual(spec["title"], panel["title"])
+                queries = spec["data"]["spec"]["queries"]
+                self.assertEqual(len(queries), len(panel["targets"]))
+                for query, target in zip(queries, panel["targets"]):
+                    self.assertEqual(query["spec"]["refId"], target["refId"])
+                    actual = query["spec"]["query"]["spec"]
+                    for field in ("expr", "instant", "range", "format", "legendFormat"):
+                        self.assertEqual(actual.get(field), target.get(field))
 
 
 @unittest.skipUnless(PROMTOOL, "set PROMTOOL to run synthetic PromQL tests")
