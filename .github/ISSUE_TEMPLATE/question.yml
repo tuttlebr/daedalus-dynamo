@@ -1,0 +1,19 @@
+name: Question
+description: Ask for help with setup or usage.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [existing issues](https://github.com/tuttlebr/daedalus-dynamo/issues?q=is%3Aissue) first.
+        [Report vulnerabilities privately](https://github.com/tuttlebr/daedalus-dynamo/security/advisories/new). Remove model tokens, signed download links, private registry names and rendered Secrets.
+  - type: textarea
+    attributes:
+      label: Question
+      description: What are you trying to accomplish?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What have you tried?
+      description: Recipe path, hardware and runtime version. Mention any guides or examples you followed.

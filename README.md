@@ -14,6 +14,13 @@ See the [recipe guide and complete model matrix](docs/model-recipes.md),
 The [Inkling build guide](runtime/inkling-2-mini/README.md) covers the GB10 images
 and the [two-L40S vLLM recipe](values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml).
 
+Daedalus is a personal project by [Brandon Tuttle](https://github.com/tuttlebr).
+It has no company affiliation.
+
+[Get help](SUPPORT.md) · [Accessibility](SUPPORT.md#accessibility) ·
+[Contribute](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) ·
+[Report a vulnerability](SECURITY.md#report-a-vulnerability) · [License](#license)
+
 ## Repository layout
 
 - `charts/`: model and shared Model Express runtime Helm charts
@@ -509,3 +516,11 @@ not a complete audit of Git history.
 Do not commit Hugging Face tokens, rendered Secrets, or local `.env` files.
 Keep NodePorts and any LoadBalancer address behind trusted networks. PVCs and
 app secrets are preserved unless explicitly deleted.
+
+## License
+
+The original work in this repository is licensed under the
+[Apache License, Version 2.0](LICENSE).
+Third-party recipes, runtime code, containers and model weights retain their
+own terms. Preserve the [Qwen runtime notice](runtime/qwen38-flash-next-gb10/LICENSE)
+and check the model and image terms before redistributing them.
