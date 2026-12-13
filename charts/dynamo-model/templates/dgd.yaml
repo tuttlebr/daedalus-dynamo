@@ -345,6 +345,10 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       componentType: worker
+      {{- if .Values.worker.loraAdapter }}
+      modelRef:
+        name: {{ .Values.model.id | quote }}
+      {{- end }}
       {{- with .Values.model.runtimeVersionOverride }}
       runtimeVersionOverride: {{ . | quote }}
       {{- end }}
@@ -390,8 +394,14 @@ spec:
       sharedMemory:
         size: {{ .Values.worker.sharedMemorySize | quote }}
       extraPodSpec:
-        {{- if or .Values.worker.customJinjaTemplate.enabled .Values.modelexpress.runtimeConfigMap .Values.model.sharedVolumes }}
+        {{- $loraProfile := (default dict .Values.worker.loraAdapter).kernelProfile }}
+        {{- if or $loraProfile .Values.worker.customJinjaTemplate.enabled .Values.modelexpress.runtimeConfigMap .Values.model.sharedVolumes }}
         volumes:
+          {{- if $loraProfile }}
+          - name: lora-kernels
+            configMap:
+              name: {{ include "dynamo-model.loraKernelConfigName" . | quote }}
+          {{- end }}
           {{- with .Values.model.sharedVolumes }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
@@ -436,8 +446,13 @@ spec:
         mainContainer:
           image: {{ .Values.model.image | quote }}
           imagePullPolicy: {{ .Values.model.imagePullPolicy }}
-          {{- if or .Values.worker.customJinjaTemplate.enabled .Values.modelexpress.runtimeConfigMap .Values.worker.extraVolumeMounts .Values.model.sharedVolumeMounts }}
+          {{- if or $loraProfile .Values.worker.customJinjaTemplate.enabled .Values.modelexpress.runtimeConfigMap .Values.worker.extraVolumeMounts .Values.model.sharedVolumeMounts }}
           volumeMounts:
+            {{- if $loraProfile }}
+            - name: lora-kernels
+              mountPath: /opt/lora-kernels
+              readOnly: true
+            {{- end }}
             {{- with .Values.model.sharedVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -501,6 +516,14 @@ spec:
               value: {{ .Values.worker.ucxNetDevices | quote }}
             - name: UCX_TLS
               value: {{ .Values.worker.ucxTls | quote }}
+            {{- if .Values.worker.loraAdapter }}
+            - name: DYN_LORA_ENABLED
+              value: "true"
+            {{- if $loraProfile }}
+            - name: VLLM_TUNED_CONFIG_FOLDER
+              value: /opt/lora-kernels
+            {{- end }}
+            {{- end }}
             {{- range .Values.worker.extraEnv }}
             - name: {{ .name | quote }}
               value: {{ .value | quote }}
@@ -697,6 +720,25 @@ spec:
               )
               exec python3 -m dynamo.sglang "${SGLANG_ARGS[@]}"
               {{- else }}
+              {{- with .Values.worker.loraAdapter }}
+              {{- if eq .kernelProfile "inkling-l40s-r32" }}
+              {{- include "dynamo-model.inklingLora" $ | nindent 14 }}
+              {{- end }}
+              # Reuse the verified adapter on the model PVC across worker restarts.
+              adapter_dir={{ include "dynamo-model.loraDir" $ | squote }}
+              verify_adapter() {
+                sha256sum --check --status <<CHECKSUMS
+              {{ .configSha256 }}  $adapter_dir/{{ .subfolder }}/adapter_config.json
+              {{ .weightsSha256 }}  $adapter_dir/{{ .subfolder }}/adapter_model.safetensors
+              CHECKSUMS
+              }
+              if ! verify_adapter 2>/dev/null; then
+                hf download {{ .repository | squote }} --revision {{ .revision | squote }} \
+                  '{{ .subfolder }}/adapter_config.json' '{{ .subfolder }}/adapter_model.safetensors' \
+                  --local-dir "$adapter_dir"
+                verify_adapter || { echo "LoRA digest mismatch" >&2; exit 1; }
+              fi
+              {{- end }}
               {{- if .Values.worker.useModelCacheSnapshot }}
               {{- if not (and .Values.modelexpress.enabled .Values.modelexpress.runtimeConfigMap .Values.modelexpress.modelRevision .Values.modelexpress.waitForCacheReady) }}
               {{- fail "worker.useModelCacheSnapshot requires ModelExpress with a revision, runtimeConfigMap and waitForCacheReady" }}
@@ -705,6 +747,9 @@ spec:
               {{- end }}
               exec python3 -m dynamo.vllm \
                 --model "{{ if .Values.worker.useModelCacheSnapshot }}${model_path}{{ else }}${MODEL_NAME}{{ end }}" \
+                {{- with .Values.worker.loraAdapter }}
+                --enable-lora --max-lora-rank {{ .rank }} \
+                {{- end }}
                 {{- range $key, $value := .Values.worker.vllmOptions }}
                 {{- if kindIs "bool" $value }}
                 {{- if $value }}

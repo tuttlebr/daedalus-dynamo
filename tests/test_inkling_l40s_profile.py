@@ -1,13 +1,66 @@
+import hashlib
 import shlex
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
-from test_inkling_sglang_profile import PORTABLE, ROOT, graph_services, resolve
+import yaml
+
+from test_inkling_sglang_profile import PORTABLE, ROOT, graph_services, resolve, values_path
 
 
 PROFILE = ROOT / "values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml"
 
 
 class InklingL40STests(unittest.TestCase):
+    def test_codex_uses_the_base_worker_and_verified_vllm_files(self):
+        manifest = subprocess.check_output(
+            ["helm", "template", "inkling", "charts/dynamo-model", "-f", values_path(PROFILE)],
+            cwd=ROOT, text=True,
+        )
+        docs = {doc["kind"]: doc for doc in yaml.safe_load_all(manifest) if doc}
+        config = resolve(PROFILE)
+        adapter = config["worker"]["loraAdapter"]
+        spec = docs["DynamoModel"]["spec"]
+        worker = docs["DynamoGraphDeployment"]["spec"]["services"]["VllmWorker"]
+        self.assertEqual(spec["modelType"], "lora")
+        self.assertEqual(spec["modelName"], "inkling-codex")
+        self.assertEqual(spec["baseModelName"], config["model"]["id"])
+        self.assertEqual(worker["modelRef"]["name"], spec["baseModelName"])
+        directory = f'/model/loras/inkling-codex/{adapter["revision"]}'
+        self.assertEqual(spec["source"]["uri"], f"file://{directory}/vllm")
+        container = worker["extraPodSpec"]["mainContainer"]
+        env = {item["name"]: item["value"] for item in container["env"]}
+        self.assertEqual(env["DYN_LORA_ENABLED"], "true")
+        shell = container["args"][0]
+        argv = shlex.split(shell.split("exec python3 -m dynamo.vllm", 1)[1].replace("\\\n", " "))
+        self.assertEqual(argv.count("--enable-lora"), 1)
+        self.assertEqual(argv[argv.index("--max-lora-rank") + 1], "32")
+        self.assertNotIn("--lora-modules", argv)
+        self.assertNotIn("modelRef", graph_services(PORTABLE)["services"]["SglangWorker"])
+
+        # Exercise the rendered startup script with a local stand-in for the Hub.
+        stage = shell[shell.index("adapter_dir="):shell.index("model_path=")]
+        self.assertIn("'vllm/adapter_config.json'", stage)
+        self.assertIn("'vllm/adapter_model.safetensors'", stage)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = stage.replace(directory, tmp)
+            for field, payload in [("configSha256", b"config"), ("weightsSha256", b"weights")]:
+                stage = stage.replace(adapter[field], hashlib.sha256(payload).hexdigest())
+            cold = """hf() {
+                mkdir -p "$adapter_dir/vllm"
+                printf config > "$adapter_dir/vllm/adapter_config.json"
+                printf weights > "$adapter_dir/vllm/adapter_model.safetensors"
+            }
+            """
+            subprocess.run(["bash", "-euc", cold + stage], check=True)
+            subprocess.run(["bash", "-euc", "hf() { exit 99; }\n" + stage], check=True)
+            Path(tmp, "vllm/adapter_model.safetensors").write_bytes(b"corrupt")
+            bad = subprocess.run(["bash", "-euc", "hf() { :; }\n" + stage], capture_output=True)
+            self.assertIn(b"LoRA digest mismatch", bad.stderr)
+            self.assertNotEqual(bad.returncode, 0)
+
     def test_two_gpu_worker_keeps_the_measured_prefill_settings(self):
         graph = graph_services(PROFILE)
         self.assertEqual(graph["backendFramework"], "vllm")
@@ -21,7 +74,7 @@ class InklingL40STests(unittest.TestCase):
         for flag, value in {
             "--model": "${model_path}", "--served-model-name": "${MODEL_NAME}",
             "--tensor-parallel-size": "2", "--max-model-len": "524288",
-            "--max-num-batched-tokens": "4096", "--max-num-seqs": "4",
+            "--max-num-batched-tokens": "8192", "--max-num-seqs": "4",
             "--gpu-memory-utilization": "0.90", "--kv-cache-dtype": "auto",
         }.items():
             with self.subTest(flag=flag):

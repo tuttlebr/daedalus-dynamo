@@ -1,0 +1,40 @@
+{{- with .Values.worker.loraAdapter }}
+{{- if or (ne $.Values.model.backendFramework "vllm") (ne $.Values.model.deploymentMode "direct") }}
+{{- fail "worker.loraAdapter requires a direct vLLM deployment" }}
+{{- end }}
+apiVersion: nvidia.com/v1alpha1
+kind: DynamoModel
+metadata:
+  name: {{ .name | quote }}
+  labels:
+    {{- include "dynamo-model.labels" $ | nindent 4 }}
+spec:
+  modelName: {{ .name | quote }}
+  baseModelName: {{ $.Values.model.id | quote }}
+  modelType: lora
+  source:
+    uri: {{ printf "file://%s/%s" (include "dynamo-model.loraDir" $) .subfolder | quote }}
+
+{{- if .kernelProfile }}
+{{- $worker := $.Values.worker }}
+{{- if or (ne $.Values.model.id "thinkingmachines/Inkling-2-Mini")
+          (ne (int .rank) 32)
+          (ne (index $worker.nodeSelector "nvidia.com/gpu.product") "NVIDIA-L40S")
+          (ne (int (index $worker.vllmOptions "tensor-parallel-size")) 2) }}
+{{- fail "inkling-l40s-r32 requires Inkling-2-Mini, rank 32 and L40S TP2" }}
+{{- end }}
+{{- $configs := include "dynamo-model.loraKernelConfig" $ | fromYaml }}
+{{- if hasKey $configs "Error" }}{{ fail (get $configs "Error") }}{{ end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dynamo-model.loraKernelConfigName" $ | quote }}
+  labels:
+    {{- include "dynamo-model.labels" $ | nindent 4 }}
+data:
+  {{- range $file, $config := $configs }}
+  {{ $file }}: {{ $config | mustToJson | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

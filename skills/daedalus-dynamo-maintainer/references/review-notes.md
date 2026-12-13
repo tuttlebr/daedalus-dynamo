@@ -3,6 +3,27 @@
 Use these dated findings to recognize an already reviewed input. Replace a finding
 when a new source revision, reproduced failure, or qualification result changes it.
 
+## Inkling L40S TP2 LoRA on 2026-12-13
+
+Keep the [kernel profile](../../../runtime/inkling-2-mini/README.md#l40s-lora-kernels)
+specific to this rank-32 recipe. The installed SM89 attention code calls
+vLLM's LoRA helper after its own base projection. Changing the generic
+linear wrapper misses those calls. Launch settings alone reduced Codex time
+per token by 4.4% in the main sample and 3.6% on fresh prompts. Adding direct
+BF16 accumulation brought the reductions to 7.4% and 6.2%. Check timings
+and numerical agreement on each shard, including mixed base and adapter
+batches. Recheck the source digest, alignment and kernel table lookup after
+an engine, adapter or parallelism change. A discoverable model can still
+lack a context limit until the next gateway catalog refresh.
+
+The embedded DSpark draft is independent of the kernel profile. On this
+checkpoint, seven proposals share a block with an anchor. Check that the
+snapshot contains `mtp.safetensors`. Count the tokens vLLM actually emits
+on both model IDs. Verify natural stops, cold and warm histories, available
+KV capacity and the full context limit before changing the draft. With
+8,192-token batches, also check concurrent 156k-token histories. Allowing
+two batches in flight can evict their sliding-window state.
+
 ## Dynamo 1.7.0 reviewed on 2026-11-28
 
 NVIDIA published 1.7.0 on November 24. The project's platform target is 1.6.1

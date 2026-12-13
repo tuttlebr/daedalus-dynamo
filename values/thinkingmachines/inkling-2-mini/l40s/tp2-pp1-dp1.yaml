@@ -42,6 +42,16 @@ worker:
   sharedMemorySize: 4Gi
   livenessFailureThreshold: 30
   useModelCacheSnapshot: true
+  loraAdapter:
+    name: inkling-codex
+    rank: 32
+    kernelProfile: inkling-l40s-r32
+    repository: harness-hub/Inkling-2-Mini-codex-adapted
+    revision: a82c463b5c7715d35baed9a9d58b155756c84ef5
+    # The root files use PEFT projection names. vLLM needs the converted pair.
+    subfolder: vllm
+    configSha256: 689872ebad034e2e0dd5b933414840bb9c7697f2798016a74b18d94af1afdcf5
+    weightsSha256: 1f6efa0bbdba65425273622599bc2a52c8951d45fb58ddac5b3089a088f33276
   extraEnv:
     - {name: OMP_NUM_THREADS, value: "4"}
     - {name: DYN_HEALTH_CHECK_REQUEST_TIMEOUT, value: "120"}
@@ -51,11 +61,17 @@ worker:
     pipeline-parallel-size: 1
     data-parallel-size: 1
     max-model-len: 524288
-    max-num-batched-tokens: 4096
+    max-num-batched-tokens: 8192
     max-num-seqs: 4
     gpu-memory-utilization: "0.90"
     kv-cache-dtype: auto
     reasoning-parser: inkling
+    # The bundled draft uses an eight-token block with one anchor.
+    # Bound the sliding-window cache reservation to one prefill batch.
+    no-async-scheduling: true
+    speculative-config:
+      method: dspark
+      num_speculative_tokens: 7
     # Keep the collective selection used in the measured two-L40S run.
     disable-custom-all-reduce: false
   vllmArgs:

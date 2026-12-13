@@ -50,9 +50,9 @@ The standalone SGLang reference measured 11.67 s and 11.76 s p95 time to first t
 
 ## Two L40S GPUs with vLLM
 
-The [L40S recipe](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml) creates the private release `mx-inkling-2-mini-l40s-tp2`. One amd64 worker requests both GPUs and runs TP2, PP1 and DP1. The CPU frontend and worker use the same image. ModelExpress downloads the pinned Inkling revision into a release-specific RWX cache, and both roles can read that snapshot.
+The [L40S recipe](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml) creates the release `mx-inkling-2-mini-l40s-tp2`. One amd64 worker requests both GPUs and runs TP2, PP1 and DP1. The CPU frontend and worker use the same image. ModelExpress downloads the pinned Inkling revision into a release-specific RWX cache, and both roles can read that snapshot.
 
-The image derives from the measured SM89 vLLM build with shared-loop attention. The Dynamo worker serves 524,288 combined prompt and output tokens, with four sequence slots, 4,096-token prefill chunks, 90% GPU memory utilization and the checkpoint's default BF16 KV cache. The CPU chat processor uses Inkling's tokenizer, template, reasoning parser and tool parser. The standalone worker measured 4.135 s p95 time to first token at two AgentX sessions with the earlier 262,144-token window. See `Inkling-2-Mini/kernels/l40s/RESULTS.md` in the `kernel-optimization` checkout.
+The image derives from the measured SM89 vLLM build with shared-loop attention. The Dynamo worker serves 524,288 combined prompt and output tokens, with four sequence slots, 8,192-token prefill chunks, 90% GPU memory utilization and the checkpoint's default BF16 KV cache. The CPU chat processor uses Inkling's tokenizer, template, reasoning parser and tool parser. The standalone worker measured 4.135 s p95 time to first token at two AgentX sessions with the earlier 262,144-token window. See `Inkling-2-Mini/kernels/l40s/RESULTS.md` in the `kernel-optimization` checkout.
 
 Check the recipe and build its image from the repository root.
 
@@ -69,6 +69,122 @@ and streaming against a simulated worker. In the deployed TP2 configuration,
 the frontend advertised 524,288 tokens. It retrieved the requested value from
 524,287 uncached input tokens in one output token in 84.6 seconds. Streaming
 chat also worked through Switchyard from a non-node LAN client.
+
+### Codex adapter on L40S
+
+Use `thinkingmachines/Inkling-2-Mini` for the base model or `inkling-codex`
+for the [rank-32 Codex adapter](https://huggingface.co/harness-hub/Inkling-2-Mini-codex-adapted).
+Both IDs share the worker, GPU memory and sequence slots. Switchyard calls
+the Dynamo frontend directly. Its local `max` target uses the base ID. The
+`high`, `low` and `instant` targets use the adapter. Check the active
+Switchyard routes before choosing a model ID for a benchmark.
+
+Gateway clients can select `inkling-codex` explicitly and stream the Responses
+API over HTTP with reasoning effort `high`.
+
+The recipe pins the adapter revision and hashes of both files in `vllm/`.
+The repository root uses different projection names. The worker verifies the
+files on its cache volume and downloads them only when needed. The
+[DynamoModel](../../charts/dynamo-model/templates/lora.yaml) controller
+loads the adapter from that directory when a worker joins. Keep the worker
+system port internal.
+
+The first LoRA rollout replaces the only worker. Save the Helm revision and
+allow for an interruption to both IDs. After the upgrade, check the
+`DynamoModel` ready endpoint count and confirm that the frontend lists both
+IDs in `/v1/models`. Send a streaming tool request and return its tool result
+using the same call ID before publishing the adapter.
+
+The recipe leaves existing routes alone during `make upgrade`. On a gateway
+that already serves the base model, publish the adapter under a separate route.
+Run from the Dynamo repository with the intended cluster context selected.
+
+```bash
+profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
+release=$(python3 scripts/model_values.py get "$profile" recipe.release)
+adapter=$(python3 scripts/model_values.py get "$profile" worker.loraAdapter.name)
+route="daedalus-dynamo-$release-codex"
+make gateway-route-apply "$profile" MODEL_ID="$adapter" MODEL_ROUTE_NAME="$route"
+make gateway-catalog-apply
+```
+
+Use a non-node LAN client to [check both model IDs](../../README.md#4-deploy-and-check-a-model)
+and run a base-model request through Switchyard. To withdraw just the adapter
+route, run `make gateway-unroute "$profile" MODEL_ROUTE_NAME="$route"` followed
+by `make gateway-catalog-apply`. Before removing the adapter from the worker,
+move any Switchyard classes and clients that still select it. Identify a
+known base-only release in Helm history. A recent revision may still contain
+the adapter. Restore the base-only release and remove `worker.loraAdapter`
+from the recipe before replay. Keep the model cache and the base route in place.
+
+### Speculative decoding on L40S
+
+The model snapshot includes the three-layer DSpark draft in `mtp.safetensors`.
+The draft proposes seven tokens from a single anchor. vLLM verifies the
+proposals against the selected model, including the Codex adapter when
+requested. A verification step can emit several tokens. To time an isolated
+request, divide the worker's decode time by its output tokens after the
+first. The inter-token histogram counts steps.
+
+The worker schedules up to 8,192 tokens in one batch. This lets a typical
+Agent tool result fit in one prefill pass when the other sessions are idle.
+It schedules the next batch after the current one finishes. This limits how
+many sliding-window blocks the scheduler must reserve during long prefills.
+All four sequence slots remain available. They share the KV pool.
+
+When changing this configuration, check cold and warm prompts separately.
+Verify correct natural stops on both IDs. Exercise four concurrent long
+histories and check their prefix hits and preemptions. Confirm that each ID
+still accepts 524,287 input tokens and one output token. A draft with few
+accepted tokens can make generation slower.
+
+To keep the LoRA tuning and return to single-token decoding, remove
+`worker.vllmOptions.speculative-config` and
+`worker.vllmOptions.no-async-scheduling`, then set
+`worker.vllmOptions.max-num-batched-tokens` to `4096`. Preview this
+configuration from the Dynamo repository root.
+
+```bash
+profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
+make render "$profile" HELM_ARGS='--set worker.vllmOptions.speculative-config=null --set worker.vllmOptions.no-async-scheduling=null --set worker.vllmOptions.max-num-batched-tokens=4096'
+```
+
+### L40S LoRA kernels
+
+The L40S TP2 recipe selects `worker.loraAdapter.kernelProfile: inkling-l40s-r32`.
+The [Triton settings](../../charts/dynamo-model/files/inkling-l40s-r32.yaml)
+cover the rank-32 attention projections in this vLLM build. At one to four
+tokens per step they divide each input into 256-column partitions, six for
+a width of 1,536 and nine for 2,304. Larger prefill chunks use wider tiles.
+
+Inkling multiplies by the base weights itself, then calls vLLM to add the
+adapter output. The [worker patch](../../charts/dynamo-model/files/inkling-l40s-r32.patch)
+lets vLLM add directly to a contiguous BF16 output. Strided views still use
+a temporary. Both model IDs keep their own selection and share the same
+unmodified weights.
+
+At startup the [worker](../../charts/dynamo-model/templates/_inkling-l40s-r32.tpl)
+checks the SHA-256 of the installed helper and the patched result. It replaces
+the file only in the container's writable layer. If the image has an unknown
+helper or the patch fails, startup logs a warning and uses the runtime defaults.
+After an image change, check for `Using Inkling BF16 LoRA accumulation` and
+both `Using tuned LoRA kernel configs` messages. Rerun the two-rank numerical
+and serving tests before updating either digest.
+
+To render the standard kernels with the adapter still enabled, run the
+following command from this checkout.
+
+```bash
+profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
+make render "$profile" HELM_ARGS='--set worker.loraAdapter.kernelProfile=null'
+```
+
+The kernel setting only changes LoRA execution. To restore the original
+worker, follow the single-token decoding instructions above and remove
+`worker.loraAdapter.kernelProfile`. Keep the adapter name, weights and
+rank in place. The upgrade replaces the only worker. Check both IDs on
+the frontend, then allow the inference Gateway's 30-second catalog refresh
+to report 524,288 tokens for each. Test a real continuation from each client.
 
 ## Measuring suffix reuse after context edits
 

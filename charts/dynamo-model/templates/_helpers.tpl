@@ -2,6 +2,11 @@
 {{- required "model.name is required" .Values.model.name -}}
 {{- end -}}
 
+{{- define "dynamo-model.loraDir" -}}
+{{- $adapter := .Values.worker.loraAdapter -}}
+{{- printf "%s/loras/%s/%s" .Values.modelCache.mountPath $adapter.name $adapter.revision -}}
+{{- end -}}
+
 {{- define "dynamo-model.labels" -}}
 app.kubernetes.io/name: {{ include "dynamo-model.name" . | quote }}
 app.kubernetes.io/instance: {{ .Release.Name | quote }}
@@ -61,4 +66,14 @@ runpy.run_module("dynamo.planner.__main__", run_name="__main__", alter_sys=True)
 {{- if .storageClassName }}
 storageClassName: {{ .storageClassName | quote }}
 {{- end }}
+{{- end -}}
+
+{{- define "dynamo-model.loraKernelConfig" -}}
+{{- $profile := .Values.worker.loraAdapter.kernelProfile -}}
+{{- required "Missing LoRA kernel profile" (.Files.Get (printf "files/%s.yaml" $profile)) -}}
+{{- end -}}
+
+{{- define "dynamo-model.loraKernelConfigName" -}}
+{{- $hash := include "dynamo-model.loraKernelConfig" . | sha256sum | trunc 12 -}}
+{{- printf "%s-lora-%s" (include "dynamo-model.name" . | trunc 45 | trimSuffix "-") $hash -}}
 {{- end -}}

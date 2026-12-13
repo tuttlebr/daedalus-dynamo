@@ -37,6 +37,22 @@ shell argv fragments, including the served-model environment variable. Set
 `worker.useModelCacheSnapshot` to load vLLM from the exact local snapshot after
 the ModelExpress runtime signals that the pinned revision is ready.
 
+For direct vLLM deployments, `worker.loraAdapter` adds a second model ID on
+the same worker. The chart sets the worker's `modelRef` to the base ID,
+enables LoRA at the configured rank and creates a `DynamoModel`. Its
+`file://` source points to the selected subfolder on the model cache volume.
+The worker image needs `hf` and `sha256sum`. Startup checks both files and
+uses the pinned Hub revision if either digest fails. A failed download or a
+second digest mismatch stops startup. See the [Inkling example](../../runtime/inkling-2-mini/README.md#codex-adapter-on-l40s)
+for gateway registration and rollback.
+
+The optional `worker.loraAdapter.kernelProfile` selects the
+[Inkling L40S TP2 tuning](../../runtime/inkling-2-mini/README.md#l40s-lora-kernels).
+The chart mounts a read-only ConfigMap on the worker and sets
+`VLLM_TUNED_CONFIG_FOLDER`. The ConfigMap name includes a digest of the tables
+so edits replace the worker. The pinned worker also uses `patch` to enable
+direct BF16 accumulation. Leave the field unset for standard vLLM kernels.
+
 Direct SGLang graphs launch `python3 -m dynamo.sglang`. Each entry in
 `worker.sglangArgs` supplies one literal argument. The frontend and worker can
 mount the same runtime files through `model.sharedVolumes` and

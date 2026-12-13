@@ -1,0 +1,52 @@
+# vLLM f2f9edcac indexes LoRA launch parameters by slots (including base),
+# projection slices, tokens, K and N. It chooses the nearest token count.
+# Pin both sides of 4/5 and 127/128 to keep the original prefill partitions.
+NVIDIA_L40S_SHRINK.json:
+  "2":
+    "1":
+      "4":
+        "1536":
+          "32": &small {block_m: 16, block_n: 16, block_k: 256, split_k: 6, num_warps: 4, num_ctas: 1, num_stages: 2}
+        "2304":
+          "32": {<<: *small, split_k: 9}
+      "5": &tail
+        "2304":
+          "32": {<<: *small, block_m: 32, split_k: 64}
+      "127": *tail
+      "128": &prefill
+        "2304":
+          "32": &regular {<<: *small, block_m: 32, block_k: 32, split_k: 8}
+      "4096": &large
+        "2304":
+          "32": {<<: *regular, block_m: 128, block_n: 32}
+    "4": &packed
+      "4":
+        "2304":
+          "32": {<<: *small, block_n: 32, split_k: 9}
+      "5": *tail
+      "127": *tail
+      "128": *prefill
+      "4096": *large
+    "6": *packed
+NVIDIA_L40S_EXPAND_TRUE.json:
+  "2":
+    "1":
+      "4":
+        "32":
+          "512": &expand {block_m: 16, block_n: 64, block_k: 32, num_warps: 4, num_ctas: 1, num_stages: 2}
+          "2304": {<<: *expand, block_n: 128}
+          "201024": {<<: *expand, block_m: 64, block_n: 128}
+      "5":
+        "32":
+          "2304": {<<: *expand, block_m: 64, block_n: 128}
+    "4": &packed_expand
+      "4":
+        "32":
+          "1536": *expand
+      "5":
+        "32":
+          "1536": {<<: *expand, block_m: 64}
+      "4096":
+        "32":
+          "1536": {<<: *expand, block_m: 128}
+    "6": *packed_expand
