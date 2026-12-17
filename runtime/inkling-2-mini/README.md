@@ -75,9 +75,9 @@ chat also worked through Switchyard from a non-node LAN client.
 Use `thinkingmachines/Inkling-2-Mini` for the base model or `inkling-codex`
 for the [rank-32 Codex adapter](https://huggingface.co/harness-hub/Inkling-2-Mini-codex-adapted).
 Both IDs share the worker, GPU memory and sequence slots. Switchyard calls
-the Dynamo frontend directly. Its local `max` target uses the base ID. The
-`high`, `low` and `instant` targets use the adapter. Check the active
-Switchyard routes before choosing a model ID for a benchmark.
+the Dynamo frontend directly. Check each target's `model` in the selected
+Switchyard profile before benchmarking. The `low`, `high` and `max` labels
+alone do not identify the base model or adapter.
 
 Gateway clients can select `inkling-codex` explicitly and stream the Responses
 API over HTTP with reasoning effort `high`.
