@@ -71,7 +71,13 @@ model, hardware, and parallelism-specific settings when regenerating recipes.
 
 ## Select and deploy
 
-The home-cluster Muse overlay is
+The home cluster serves Inkling-2-Mini and its `inkling-codex` adapter with the
+[two-L40S recipe](values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml).
+The [Inkling guide](runtime/inkling-2-mini/README.md) covers the separate
+GB10 configuration. Wait for both model IDs in `/v1/models` before switching
+clients to the L40S frontend.
+
+The alternative Muse overlay is
 [`values/production/muse-glimmer.yaml`](values/production/muse-glimmer.yaml).
 It pins two L40S devices, the frontend and ModelExpress to node 03, uses a retained
 local-fast cache, and enables decode CUDA graphs with the pinned DFlash assistant.
@@ -263,9 +269,11 @@ mapping from `AgentgatewayParameters`, so reconciliation and stack upgrades
 retain it. All model routes share this gateway.
 
 Existing verified HTTPS clients keep using `https://daedalus.ddns.me:32359/v1`.
-Both public listeners require the existing bearer key. Switchyard continues to
-use `http://inference-gateway-internal.daedalus-dynamo.svc.cluster.local:8000/v1`.
+Both public listeners require the existing bearer key. Clients of the shared
+internal gateway use `http://inference-gateway-internal.daedalus-dynamo.svc.cluster.local:8000/v1`.
 The internal listener remains exposed only through its ClusterIP Service.
+Switchyard's blended profile calls the Inkling frontend directly for the
+local tiers.
 
 Install or upgrade Gateway API, Gateway API Inference Extension, agentgateway,
 and the shared hardened gateway:
@@ -306,8 +314,8 @@ policy, `/v1/models` catalog, and the selected model's HTTPRoute.
 ### 4. Deploy and check a model
 
 After choosing a recipe and checking GPU capacity, run the check and deploy
-commands in [Select and deploy](#select-and-deploy). On the existing home
-cluster, use the production Muse overlay when reconciling that release.
+commands in [Select and deploy](#select-and-deploy). Match the recipe to
+the release and GPU layout before reconciling it.
 
 For a model routed through the shared gateway, get its ID on the deployment
 host using the same recipe you passed to `make deploy`.
@@ -384,6 +392,47 @@ describe client-observed performance for that frozen workload only. See
 [`benchmarks/aiperf/README.md`](./benchmarks/aiperf/README.md) for workload,
 artifact, authentication, and interpretation details.
 
+## Upgrade the Dynamo Operator
+
+For an existing cluster-wide installation with separate KAI and Grove releases,
+run these commands from this repository with the approved Kubernetes context
+selected and `EXPECTED_CONTEXT` set to the expected name.
+
+```bash
+make plan-dynamo-operator
+make upgrade-dynamo-operator
+make check-scheduling-resilience
+```
+
+The plan checks installed versions and runs server-side Helm dry runs. Helm
+runs the upstream preflight Jobs during the live upgrade. The upgrade saves
+each release's history, manifests and user values in a private directory
+under `artifacts/`. Set `OPERATOR_BACKUP_DIR` to choose a new directory elsewhere.
+Keep these files private. Back up the affected custom resources and client routes
+before applying the plan.
+
+The [version pins](config/stack-versions.env) pair Dynamo 1.8.0 with KAI
+v0.19.1 and Grove v0.2.1-beta1. The script upgrades KAI and Grove first.
+Grove owns PodGroup cleanup, so the default KAI shard uses a staleness grace
+period of `-1s`. Grove stores PodCliqueSets as `v1beta1` and serves both API
+versions through its conversion webhook. From Dynamo 1.6.x, the script rolls
+out 1.7.1 before 1.8.0. It waits for the controller and the namespace's graphs
+at each step. [NVIDIA upgrade notes](https://github.com/ai-dynamo/dynamo/blob/v1.8.0/deploy/helm/charts/platform/README.md)
+
+The operator command skips releases whose chart version and user values
+already match the plan. It leaves model releases, the gateway, GPU reservations
+and LWS alone. Keep existing graphs in place to retain their operator origin.
+The model chart still submits `nvidia.com/v1alpha1` graphs. Dynamo 1.8 accepts
+them through conversion and warns that the API is deprecated. Check both
+model IDs when using an adapter, then repeat the [client checks](#4-deploy-and-check-a-model)
+and an application tool call from the LAN.
+
+If a rollback is necessary, move Dynamo back one minor at a time. Before
+downgrading Grove to an alpha release, follow the [Grove storage downgrade
+procedure](https://github.com/ai-dynamo/grove/blob/v0.2.1-beta1/docs/user-guide/upgrading-to-v1beta1-v0.2.0-beta1.md#downgrading)
+while the beta conversion webhook is running. A Helm rollback alone cannot
+remove a stored API version.
+
 ## Scheduling Recovery After Node Reboots
 
 Grove-managed model pods use gang scheduling. A GPU pod can enter the terminal
@@ -400,19 +449,17 @@ for all Dynamo pod gangs to recover:
 make scheduling-resilience
 ```
 
-The command is guarded to the expected Kubernetes context, upgrades Dynamo
-and Grove to the configured minimum versions (currently `1.6.1` and
-`v0.1.0-alpha.17` in the Makefile),
-reconciles Grove CRDs, and verifies the NVIDIA device plugin before making
-changes. When a GPU worker explicitly selects the GB10 product label, it also
+The command checks the expected Kubernetes context and the NVIDIA device
+plugin, then runs the [controller upgrade](#upgrade-the-dynamo-operator)
+and repairs scheduling problems. When a GPU worker explicitly selects the GB10 product label, it also
 applies the worker's existing `nvidia.com/gpu=true:NoSchedule` toleration as a
 reservation taint on GB10 nodes. Conflicting Deployment-owned GPU pods are
 moved to general GPU capacity so they cannot claim the GB10 while the model is
 recovering. Workloads that use general GPU affinity instead skip that optional
 reservation step. After the device plugin is healthy, the command also removes
 terminal `UnexpectedAdmissionError` pod records owned by restartable
-controllers across the cluster. It preserves NATS and the externally managed
-KAI scheduler. Override the guard or recovery window only when needed:
+controllers across the cluster. It retains the NATS storage settings.
+The recovery window and context guard can be set explicitly.
 
 ```bash
 EXPECTED_CONTEXT=kubernetes-admin@kubernetes \

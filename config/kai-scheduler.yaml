@@ -28,6 +28,9 @@ queuecontroller:
       cpu: 50m
       memory: 64Mi
 scheduler:
+  # Grove owns PodGroup termination, including the recovery delay.
+  args:
+    default-staleness-grace-period: "-1s"
   resources:
     requests:
       cpu: 50m

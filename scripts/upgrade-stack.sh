@@ -33,13 +33,7 @@ for image in \
   daedalus.ddns.me:5050/btuttle/daedalus-agentgateway:v1.6.0; do
   docker buildx imagetools inspect "$image" > /dev/null
 done
-curl -fsSL "https://github.com/kai-scheduler/KAI-Scheduler/releases/download/$KAI_VERSION/kai-scheduler-$KAI_VERSION.tgz" \
-  -o "$run_dir/charts/kai.tgz"
-helm upgrade kai-scheduler "$run_dir/charts/kai.tgz" -n kai-scheduler \
-  --reset-then-reuse-values -f config/kai-scheduler.yaml --atomic --wait --timeout 10m
-
-# The existing scheduling workflow upgrades Grove before Dynamo, reconciles
-# CRDs, restores controller requests, and checks the serving deployments.
+# One path owns the external KAI and Grove upgrades and adjacent Dynamo minors.
 bash scripts/install-scheduling-resilience.sh
 
 curl -fsSL "https://github.com/kubernetes-sigs/lws/releases/download/$LWS_VERSION/manifests.yaml" \

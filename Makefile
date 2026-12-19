@@ -88,8 +88,10 @@ GATEWAY_FD_METRICS_PORT ?= 9090
 PROMETHEUS_RELEASE ?= kube-prometheus-stack
 MODEL_CATALOG_IMAGE ?= python:3.12-alpine
 EXPECTED_CONTEXT ?= kubernetes-admin@kubernetes
-GROVE_VERSION ?= v0.1.0-alpha.17
-DYNAMO_PLATFORM_VERSION ?= 1.6.1
+stack_version = $(shell sed -n 's/^$(1)=//p' config/stack-versions.env)
+GROVE_VERSION ?= $(call stack_version,GROVE_VERSION)
+DYNAMO_PLATFORM_VERSION ?= $(call stack_version,DYNAMO_PLATFORM_VERSION)
+KAI_VERSION ?= $(call stack_version,KAI_VERSION)
 GROVE_TERMINATION_DELAY ?= 15m
 SCHEDULING_RECOVERY_TIMEOUT ?= 45m
 
@@ -252,6 +254,8 @@ help:
 		'  make gateway-image                 Build and push the hardened agentgateway image.' \
 		'  make benchmark-agentic             Evaluate every gateway model with the agentic AIPerf workload.' \
 		'  make benchmark-agentic-render      Render the benchmark Job without creating it.' \
+		'  make plan-dynamo-operator         Check the staged controller upgrade without applying it.' \
+		'  make upgrade-dynamo-operator      Upgrade the external schedulers and Dynamo operator only.' \
 		'  make scheduling-resilience         Upgrade Grove recovery and repair stuck pod gangs.' \
 		'  make check-scheduling-resilience   Read-only recovery/version check.' \
 		'' \
@@ -631,23 +635,19 @@ doctor: check-kubectl
 validate-resilience: check-helm check-python
 	@scripts/validate-gateway-resilience.sh
 
-.PHONY: scheduling-resilience check-scheduling-resilience
-scheduling-resilience: check-kubectl check-helm check-python
+.PHONY: scheduling-resilience check-scheduling-resilience plan-dynamo-operator upgrade-dynamo-operator
+check-scheduling-resilience: private override PRIVATE_SCHEDULING_MODE := --check
+plan-dynamo-operator: private override PRIVATE_SCHEDULING_MODE := --plan
+upgrade-dynamo-operator: private override PRIVATE_SCHEDULING_MODE := --operator-only
+scheduling-resilience check-scheduling-resilience plan-dynamo-operator upgrade-dynamo-operator: check-kubectl check-helm check-python
 	@EXPECTED_CONTEXT="$(EXPECTED_CONTEXT)" \
 		NAMESPACE="$(NAMESPACE)" \
+		KAI_VERSION="$(KAI_VERSION)" \
 		GROVE_VERSION="$(GROVE_VERSION)" \
 		DYNAMO_PLATFORM_VERSION="$(DYNAMO_PLATFORM_VERSION)" \
 		GROVE_TERMINATION_DELAY="$(GROVE_TERMINATION_DELAY)" \
 		SCHEDULING_RECOVERY_TIMEOUT="$(SCHEDULING_RECOVERY_TIMEOUT)" \
-		scripts/install-scheduling-resilience.sh
-
-check-scheduling-resilience: check-kubectl check-helm check-python
-	@EXPECTED_CONTEXT="$(EXPECTED_CONTEXT)" \
-		NAMESPACE="$(NAMESPACE)" \
-		GROVE_VERSION="$(GROVE_VERSION)" \
-		DYNAMO_PLATFORM_VERSION="$(DYNAMO_PLATFORM_VERSION)" \
-		GROVE_TERMINATION_DELAY="$(GROVE_TERMINATION_DELAY)" \
-		scripts/install-scheduling-resilience.sh --check
+		scripts/install-scheduling-resilience.sh $(PRIVATE_SCHEDULING_MODE)
 
 # Shared, immutable startup scripts are managed by one independent Helm release.
 .PHONY: runtime-render runtime-install

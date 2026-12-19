@@ -24,13 +24,24 @@ KV capacity and the full context limit before changing the draft. With
 8,192-token batches, also check concurrent 156k-token histories. Allowing
 two batches in flight can evict their sliding-window state.
 
-## Dynamo 1.7.0 reviewed on 2026-11-28
+## Dynamo Operator 1.8.0 reviewed on 2026-12-19
 
-NVIDIA published 1.7.0 on November 24. The project's platform target is 1.6.1
-with Grove v0.1.0-alpha.17. A 1.7.0 platform candidate needs Grove v0.2.0-beta1
-and its CRD migration. Revisit the operator and scheduler replay together for a
-platform upgrade. [Release and migration notes](https://github.com/ai-dynamo/dynamo/releases/tag/v1.7.0)
-· [Project targets](../../../config/stack-versions.env)
+The [controller upgrade](../../../README.md#upgrade-the-dynamo-operator)
+uses KAI v0.19.1, Grove v0.2.1-beta1 and Dynamo 1.7.1 as the intermediate
+release from 1.6.x. A Helm dry run can render a direct jump to 1.8, but the
+upgrade-path Job runs only during the actual upgrade. Keep the adjacent
+minor steps and check Grove's conversion webhook before starting Dynamo.
+When updating the [pins](../../../config/stack-versions.env), compare the
+[chart compatibility matrix](https://github.com/ai-dynamo/dynamo/blob/v1.8.0/deploy/helm/charts/platform/README.md#kai-scheduler-and-grove-configuration)
+and rerun the [upgrade tests](../../../tests/test_operator_upgrade.py).
+
+The operator preserves existing graph origins. Test both an update to the
+existing graph and a fresh creation with server-side dry runs. The model
+chart submits v1alpha1 graphs, which 1.8 converts with a deprecation warning.
+Qualify a v1beta1 chart migration separately before the alpha API is removed.
+Changing the operator leaves the recipe's engine and frontend pins intact.
+
+## Dynamo 1.7 runtime review on 2026-11-28
 
 | Affected configuration | Decision and verification |
 | --- | --- |

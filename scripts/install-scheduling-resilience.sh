@@ -12,13 +12,20 @@ EXPECTED_CONTEXT="${EXPECTED_CONTEXT:-kubernetes-admin@kubernetes}"
 MODEL_NAMESPACE="${NAMESPACE:-daedalus-dynamo}"
 GROVE_NAMESPACE="${GROVE_NAMESPACE:-grove-system}"
 GROVE_RELEASE="${GROVE_RELEASE:-grove}"
-GROVE_MIN_VERSION="${GROVE_VERSION:-v0.1.0-alpha.17}"
+stack_version() { sed -n "s/^$1=//p" config/stack-versions.env; }
+GROVE_MIN_VERSION="${GROVE_VERSION:-$(stack_version GROVE_VERSION)}"
+KAI_MIN_VERSION="${KAI_VERSION:-$(stack_version KAI_VERSION)}"
+KAI_NAMESPACE="${KAI_NAMESPACE:-kai-scheduler}"
+KAI_RELEASE="${KAI_RELEASE:-kai-scheduler}"
+KAI_VALUES="${KAI_VALUES:-config/kai-scheduler.yaml}"
+KAI_CHART_BASE_URL="${KAI_CHART_BASE_URL:-https://github.com/kai-scheduler/KAI-Scheduler/releases/download}"
 GROVE_CHART="${GROVE_CHART:-oci://ghcr.io/ai-dynamo/grove/grove-charts}"
 GROVE_RESOURCE_VALUES="${GROVE_RESOURCE_VALUES:-config/grove-resources.yaml}"
 GROVE_INIT_RESOURCE_PATCH="${GROVE_INIT_RESOURCE_PATCH:-config/grove-init-resources.patch.json}"
 DYNAMO_PLATFORM_NAMESPACE="${DYNAMO_PLATFORM_NAMESPACE:-dynamo-system}"
 DYNAMO_PLATFORM_RELEASE="${DYNAMO_PLATFORM_RELEASE:-dynamo-platform}"
-DYNAMO_PLATFORM_MIN_VERSION="${DYNAMO_PLATFORM_VERSION:-1.6.1}"
+DYNAMO_PLATFORM_MIN_VERSION="${DYNAMO_PLATFORM_VERSION:-$(stack_version DYNAMO_PLATFORM_VERSION)}"
+DYNAMO_BRIDGE_VERSION="${DYNAMO_BRIDGE_VERSION:-$(stack_version DYNAMO_BRIDGE_VERSION)}"
 DYNAMO_PLATFORM_CHART_BASE_URL="${DYNAMO_PLATFORM_CHART_BASE_URL:-https://helm.ngc.nvidia.com/nvidia/ai-dynamo/charts}"
 PLATFORM_STORAGE_VALUES="${PLATFORM_STORAGE_VALUES:-config/dynamo-platform-storage.yaml}"
 PLATFORM_INIT_RESOURCE_PATCH="${PLATFORM_INIT_RESOURCE_PATCH:-config/dynamo-platform-init-resources.patch.json}"
@@ -33,13 +40,16 @@ DEDICATED_GPU_TAINT_KEY="${DEDICATED_GPU_TAINT_KEY:-nvidia.com/gpu}"
 DEDICATED_GPU_TAINT_VALUE="${DEDICATED_GPU_TAINT_VALUE:-true}"
 DEDICATED_GPU_TAINT_EFFECT="${DEDICATED_GPU_TAINT_EFFECT:-NoSchedule}"
 
-MODE="apply"
-if [[ "${1:-}" == "--check" ]]; then
-  MODE="check"
-elif [[ $# -ne 0 ]]; then
-  echo "Usage: ${0##*/} [--check]" >&2
-  exit 2
-fi
+case "$*" in
+  "") MODE=apply ;;
+  --check) MODE=check ;;
+  --operator-only) MODE=operator ;;
+  --plan) MODE=plan ;;
+  *) echo "Usage: ${0##*/} [--check | --operator-only | --plan]" >&2; exit 2 ;;
+esac
+
+kube() { "${KUBECTL}" --context "${EXPECTED_CONTEXT}" "$@"; }
+release_helm() { "${HELM}" --kube-context "${EXPECTED_CONTEXT}" "$@"; }
 
 require_command() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -65,7 +75,7 @@ duration_seconds() {
 
 release_chart_version() {
   local namespace="$1" release="$2" chart_prefix="$3"
-  "${HELM}" list --namespace "${namespace}" --output json |
+  release_helm list --namespace "${namespace}" --output json |
     "${PYTHON}" -c '
 import json
 import sys
@@ -73,6 +83,8 @@ import sys
 release, prefix = sys.argv[1:]
 for item in json.load(sys.stdin):
     if item.get("name") == release:
+        if item.get("status") != "deployed":
+            raise SystemExit(f"release {release} is not deployed")
         chart = item.get("chart", "")
         if not chart.startswith(prefix):
             raise SystemExit(f"release {release} uses unexpected chart {chart}")
@@ -85,6 +97,11 @@ else:
 
 version_at_least() {
   local current="${1#v}" minimum="${2#v}"
+  # A final version sorts before its prerelease with GNU sort -V.
+  if [[ "${current%%-*}" == "${minimum%%-*}" ]]; then
+    [[ "${current}" != *-* ]] && return 0
+    [[ "${minimum}" == *-* ]] || return 1
+  fi
   [[ "$(printf '%s\n%s\n' "${minimum}" "${current}" | sort -V | head -1)" == "${minimum}" ]]
 }
 
@@ -93,7 +110,7 @@ apply_deployment_resource_patch() {
   # These upstream installers do not expose the affected resources as values.
   # Validate names before a strategic patch can accidentally append a container.
   patch="$(
-    "${KUBECTL}" --context "${EXPECTED_CONTEXT}" get deployment "${deployment}" \
+    kube get deployment "${deployment}" \
       --namespace "${namespace}" --output json |
       "${PYTHON}" -c '
 import json
@@ -116,22 +133,22 @@ print(json.dumps(patch))
 ' "${patch_file}"
   )"
   echo "==> Applying resource requests to ${namespace}/${deployment}"
-  "${KUBECTL}" --context "${EXPECTED_CONTEXT}" patch deployment "${deployment}" \
+  kube patch deployment "${deployment}" \
     --namespace "${namespace}" --type=strategic --patch "${patch}" \
     --dry-run=server --output name >/dev/null
-  "${KUBECTL}" --context "${EXPECTED_CONTEXT}" patch deployment "${deployment}" \
+  kube patch deployment "${deployment}" \
     --namespace "${namespace}" --type=strategic --patch "${patch}"
-  "${KUBECTL}" --context "${EXPECTED_CONTEXT}" rollout status "deployment/${deployment}" \
+  kube rollout status "deployment/${deployment}" \
     --namespace "${namespace}" --timeout="${HELM_TIMEOUT}"
 }
 
 prepare_grove_topology_crd_migration() {
   local old_crd="clustertopologies.grove.io" has_obsolete_alias short_names patch
-  if ! "${KUBECTL}" get crd "${old_crd}" >/dev/null 2>&1; then
+  if ! kube get crd "${old_crd}" >/dev/null 2>&1; then
     return 0
   fi
   has_obsolete_alias="$(
-    "${KUBECTL}" get crd "${old_crd}" --output json |
+    kube get crd "${old_crd}" --output json |
       "${PYTHON}" -c '
 import json
 import sys
@@ -144,7 +161,7 @@ print("true" if "ct" in names else "false")
     return 0
   fi
   short_names="$(
-    "${KUBECTL}" get crd "${old_crd}" --output json |
+    kube get crd "${old_crd}" --output json |
       "${PYTHON}" -c '
 import json
 import sys
@@ -162,11 +179,11 @@ print(json.dumps({"spec": {"names": {"shortNames": json.loads(sys.argv[1])}}}))
 ' "${short_names}"
   )"
   echo "==> Releasing the obsolete ct alias from ${old_crd} for the ClusterTopologyBinding CRD"
-  "${KUBECTL}" patch crd "${old_crd}" --type=merge --patch "${patch}" >/dev/null
+  kube patch crd "${old_crd}" --type=merge --patch "${patch}" >/dev/null
 }
 
 device_plugins_ready() {
-  "${KUBECTL}" get daemonsets --all-namespaces --output json |
+  kube get daemonsets --all-namespaces --output json |
     "${PYTHON}" -c '
 import json
 import sys
@@ -212,13 +229,13 @@ print(", ".join(
 }
 
 dedicated_gpu_nodes() {
-  "${KUBECTL}" get nodes \
+  kube get nodes \
     --selector="nvidia.com/gpu.product=${DEDICATED_GPU_PRODUCT}" \
     --output=jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
 }
 
 verify_dedicated_worker_tolerations() {
-  "${KUBECTL}" get pods --namespace "${MODEL_NAMESPACE}" --output json |
+  kube get pods --namespace "${MODEL_NAMESPACE}" --output json |
     "${PYTHON}" -c '
 import json
 import sys
@@ -264,7 +281,7 @@ print(",".join(matched))
 }
 
 dedicated_gpu_taints_ready() {
-  "${KUBECTL}" get nodes \
+  kube get nodes \
     --selector="nvidia.com/gpu.product=${DEDICATED_GPU_PRODUCT}" \
     --output json |
     "${PYTHON}" -c '
@@ -300,7 +317,7 @@ print(",".join(node["metadata"]["name"] for node in items))
 
 conflicting_gpu_pods() {
   local node_csv="$1"
-  "${KUBECTL}" get pods --all-namespaces --output json |
+  kube get pods --all-namespaces --output json |
     "${PYTHON}" -c '
 import json
 import sys
@@ -352,7 +369,7 @@ resolve_conflicting_deployments() {
       echo "ERROR: GPU pod ${namespace}/${pod} blocks the dedicated node and is owned by unsupported ${owner_kind:-none}/${owner_name:-none}." >&2
       return 1
     fi
-    record="$("${KUBECTL}" get replicaset "${owner_name}" --namespace "${namespace}" --output jsonpath='{range .metadata.ownerReferences[?(@.controller==true)]}{.kind}{"|"}{.name}{end}')"
+    record="$(kube get replicaset "${owner_name}" --namespace "${namespace}" --output jsonpath='{range .metadata.ownerReferences[?(@.controller==true)]}{.kind}{"|"}{.name}{end}')"
     IFS='|' read -r owner_kind deployment <<<"${record}"
     if [[ "${owner_kind}" != "Deployment" || -z "${deployment}" ]]; then
       echo "ERROR: GPU pod ${namespace}/${pod} does not resolve to a Deployment controller." >&2
@@ -381,7 +398,7 @@ reserve_dedicated_gpu_nodes() {
   echo "==> Reserving ${DEDICATED_GPU_PRODUCT} node(s) ${node_csv} for worker(s) ${worker_pods}"
   while IFS= read -r node; do
     [[ -n "${node}" ]] || continue
-    "${KUBECTL}" taint node "${node}" \
+    kube taint node "${node}" \
       "${DEDICATED_GPU_TAINT_KEY}=${DEDICATED_GPU_TAINT_VALUE}:${DEDICATED_GPU_TAINT_EFFECT}" \
       --overwrite >/dev/null
   done <<<"${node_lines}"
@@ -389,8 +406,8 @@ reserve_dedicated_gpu_nodes() {
   while IFS='|' read -r namespace deployment; do
     [[ -n "${namespace}" ]] || continue
     echo "==> Relocating conflicting GPU deployment ${namespace}/${deployment}"
-    "${KUBECTL}" rollout restart deployment/"${deployment}" --namespace "${namespace}"
-    "${KUBECTL}" rollout status deployment/"${deployment}" \
+    kube rollout restart deployment/"${deployment}" --namespace "${namespace}"
+    kube rollout status deployment/"${deployment}" \
       --namespace "${namespace}" --timeout="${HELM_TIMEOUT}"
   done <<<"${deployments}"
 
@@ -398,7 +415,7 @@ reserve_dedicated_gpu_nodes() {
 }
 
 stale_grove_pods() {
-  "${KUBECTL}" get pods,podcliques.grove.io \
+  kube get pods,podcliques.grove.io \
     --namespace "${MODEL_NAMESPACE}" --output json |
     "${PYTHON}" -c '
 import json
@@ -445,7 +462,7 @@ wait_for_podclique_update() {
   deadline=$((SECONDS + timeout_seconds))
   while ((SECONDS < deadline)); do
     state="$(
-      "${KUBECTL}" get podclique.grove.io "${podclique}" \
+      kube get podclique.grove.io "${podclique}" \
         --namespace "${MODEL_NAMESPACE}" --output json |
         "${PYTHON}" -c '
 import json
@@ -474,7 +491,7 @@ print("|".join(map(str, (
 }
 
 recycle_stale_grove_pods() {
-  local stale count priority pod podclique actual expected
+  local stale count pod podclique actual expected
   stale="$(stale_grove_pods)"
   [[ -n "${stale}" ]] || return 0
   count="$(wc -l <<<"${stale}" | tr -d ' ')"
@@ -483,17 +500,17 @@ recycle_stale_grove_pods() {
     return 1
   fi
   echo "==> Recycling ${count} pod(s) carrying pre-upgrade Grove template hashes"
-  while IFS='|' read -r priority pod podclique actual expected; do
+  while IFS='|' read -r _ pod podclique actual expected; do
     [[ -n "${pod}" ]] || continue
     echo "==> Replacing stale pod ${MODEL_NAMESPACE}/${pod} (${actual} -> ${expected})"
-    "${KUBECTL}" delete pod "${pod}" --namespace "${MODEL_NAMESPACE}" \
+    kube delete pod "${pod}" --namespace "${MODEL_NAMESPACE}" \
       --wait=true --timeout="${HELM_TIMEOUT}"
     wait_for_podclique_update "${podclique}" "${expected}"
   done <<<"${stale}"
 }
 
 terminal_admission_pods() {
-  "${KUBECTL}" get pods --all-namespaces --output json |
+  kube get pods --all-namespaces --output json |
     "${PYTHON}" -c '
 import json
 import sys
@@ -536,13 +553,13 @@ cleanup_terminal_admission_pods() {
   while IFS='|' read -r namespace pod owner_kind owner_name; do
     [[ -n "${namespace}" && -n "${pod}" ]] || continue
     echo "==> Removing failed pod ${namespace}/${pod} owned by ${owner_kind}/${owner_name}"
-    "${KUBECTL}" delete pod "${pod}" --namespace "${namespace}" \
+    kube delete pod "${pod}" --namespace "${namespace}" \
       --wait=true --timeout="${HELM_TIMEOUT}"
   done <<<"${pods}"
 }
 
 pod_recovery_state() {
-  "${KUBECTL}" get pods --all-namespaces --output json |
+  kube get pods --all-namespaces --output json |
     "${PYTHON}" -c '
 import json
 import sys
@@ -569,7 +586,7 @@ print("{}|{}|{}|{}".format(
 }
 
 dgd_readiness_state() {
-  "${KUBECTL}" get dynamographdeployments.nvidia.com \
+  kube get dynamographdeployments.nvidia.com \
     --namespace "${MODEL_NAMESPACE}" --output json |
     "${PYTHON}" -c '
 import json
@@ -591,7 +608,7 @@ print("{}|{}|{}".format(len(items), len(not_ready), ",".join(not_ready)))
 }
 
 pcs_delay_state() {
-  "${KUBECTL}" get podcliquesets.grove.io --namespace "${MODEL_NAMESPACE}" --output json |
+  kube get podcliquesets.grove.io --namespace "${MODEL_NAMESPACE}" --output json |
     "${PYTHON}" -c '
 import json
 import sys
@@ -651,6 +668,34 @@ wait_for_recovery() {
   return 1
 }
 
+check_kai() {
+  local period
+  period="$(kube get schedulingshard.kai.scheduler default -o jsonpath='{.spec.args.default-staleness-grace-period}')"
+  if [[ "${period}" != "-1s" ]]; then
+    echo "ERROR: KAI must leave stale PodGroup cleanup to Grove." >&2
+    return 1
+  fi
+  kube wait config.kai.scheduler/kai-config --for=condition=Ready --timeout="${HELM_TIMEOUT}" >/dev/null
+  kube rollout status deployment -n "${KAI_NAMESPACE}" --timeout="${HELM_TIMEOUT}" >/dev/null
+}
+
+check_grove_apis() {
+  local version
+  kube wait crd/podcliquesets.grove.io --for=condition=Established --timeout=90s >/dev/null
+  for version in v1alpha1 v1beta1; do
+    kube get --raw "/apis/grove.io/${version}/podcliquesets?limit=1" >/dev/null
+  done
+  kube get crd podcliquesets.grove.io -o json | "${PYTHON}" -c '
+import json, sys
+crd = json.load(sys.stdin)["spec"]
+if not any(v["storage"] and v["name"] == "v1beta1" for v in crd["versions"]):
+    sys.exit("Grove is not storing PodCliqueSets as v1beta1")
+conversion = crd.get("conversion", {})
+if conversion.get("strategy") != "Webhook" or not conversion["webhook"]["clientConfig"].get("caBundle"):
+    sys.exit("Grove conversion webhook or CA bundle is missing")
+'
+}
+
 for command in "${KUBECTL}" "${HELM}" "${CURL}" "${PYTHON}" realpath sort; do
   require_command "${command}"
 done
@@ -671,13 +716,14 @@ done
 
 current_context="$("${KUBECTL}" config current-context)"
 if [[ "${current_context}" != "${EXPECTED_CONTEXT}" ]]; then
-  echo "ERROR: refusing to mutate context ${current_context}; expected ${EXPECTED_CONTEXT}." >&2
+  echo "ERROR: active Kubernetes context does not match EXPECTED_CONTEXT." >&2
   exit 2
 fi
-"${KUBECTL}" version --request-timeout=20s >/dev/null
-"${KUBECTL}" get namespace "${MODEL_NAMESPACE}" "${GROVE_NAMESPACE}" \
+kube version --request-timeout=20s >/dev/null
+kube get namespace "${MODEL_NAMESPACE}" "${GROVE_NAMESPACE}" "${KAI_NAMESPACE}" \
   "${DYNAMO_PLATFORM_NAMESPACE}" >/dev/null
 
+installed_kai_version="$(release_chart_version "${KAI_NAMESPACE}" "${KAI_RELEASE}" "kai-scheduler-")"
 installed_grove_version="$(
   release_chart_version "${GROVE_NAMESPACE}" "${GROVE_RELEASE}" "grove-charts-"
 )"
@@ -685,13 +731,18 @@ platform_version="$(
   release_chart_version "${DYNAMO_PLATFORM_NAMESPACE}" "${DYNAMO_PLATFORM_RELEASE}" "dynamo-platform-"
 )"
 
-echo "==> Context guard passed: ${current_context}"
+echo "==> Context guard passed"
+echo "==> Installed KAI ${installed_kai_version}; required minimum ${KAI_MIN_VERSION}"
 echo "==> Installed Grove ${installed_grove_version}; required minimum ${GROVE_MIN_VERSION}"
 echo "==> Installed Dynamo platform ${platform_version}; required minimum ${DYNAMO_PLATFORM_MIN_VERSION}"
 device_plugin_state="$(device_plugins_ready)"
 echo "==> NVIDIA device plugin ready: ${device_plugin_state}"
 
 if [[ "${MODE}" == "check" ]]; then
+  if ! version_at_least "${installed_kai_version}" "${KAI_MIN_VERSION}"; then
+    echo "ERROR: KAI scheduler upgrade required." >&2
+    exit 1
+  fi
   if ! version_at_least "${installed_grove_version}" "${GROVE_MIN_VERSION}"; then
     echo "ERROR: Grove ${installed_grove_version} lacks the required gang-recovery fixes." >&2
     exit 1
@@ -700,9 +751,11 @@ if [[ "${MODE}" == "check" ]]; then
     echo "ERROR: Dynamo platform ${platform_version} is incompatible with Grove ${GROVE_MIN_VERSION}; require ${DYNAMO_PLATFORM_MIN_VERSION} or newer." >&2
     exit 1
   fi
-  "${KUBECTL}" rollout status deployment/grove-operator \
+  check_kai
+  check_grove_apis
+  kube rollout status deployment/grove-operator \
     --namespace "${GROVE_NAMESPACE}" --timeout=30s >/dev/null
-  "${KUBECTL}" rollout status deployment/dynamo-platform-dynamo-operator-controller-manager \
+  kube rollout status "deployment/${DYNAMO_PLATFORM_RELEASE}-dynamo-operator-controller-manager" \
     --namespace "${DYNAMO_PLATFORM_NAMESPACE}" --timeout=30s >/dev/null
   dedicated_workers="$(verify_dedicated_worker_tolerations)"
   if [[ -n "${dedicated_workers}" ]]; then
@@ -729,8 +782,16 @@ if version_at_least "${platform_version}" "${DYNAMO_PLATFORM_MIN_VERSION}"; then
   target_platform_version="${platform_version}"
 fi
 
-prepare_grove_topology_crd_migration
+target_kai_version="${KAI_MIN_VERSION}"
+if version_at_least "${installed_kai_version}" "${KAI_MIN_VERSION}"; then
+  target_kai_version="${installed_kai_version}"
+fi
+steps="$("${PYTHON}" scripts/operator_upgrade.py steps \
+  "${platform_version}" "${target_platform_version}" "${DYNAMO_BRIDGE_VERSION}")"
+read -r -a platform_steps <<< "${steps}"
+echo "==> Dynamo platform stages: ${steps}"
 
+umask 077
 temp_root="$(realpath -e "${TMPDIR:-/tmp}")"
 temp_dir="$(mktemp -d "${temp_root}/daedalus-dynamo-scheduling.XXXXXX")"
 case "${temp_dir}" in
@@ -740,7 +801,6 @@ case "${temp_dir}" in
     exit 1
     ;;
 esac
-platform_chart="${temp_dir}/dynamo-platform-${target_platform_version}.tgz"
 cleanup() {
   if [[ -d "${temp_dir}" && ! -L "${temp_dir}" ]] &&
     [[ "${temp_dir}" == "${temp_root}"/daedalus-dynamo-scheduling.* ]]; then
@@ -751,60 +811,141 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> Fetching Dynamo platform chart ${target_platform_version}"
-"${CURL}" --fail --silent --show-error --location \
-  --output "${platform_chart}" \
-  "${DYNAMO_PLATFORM_CHART_BASE_URL}/dynamo-platform-${target_platform_version}.tgz"
-fetched_platform_version="$("${HELM}" show chart "${platform_chart}" | awk '$1 == "version:" {print $2; exit}')"
-if [[ "${fetched_platform_version}" != "${target_platform_version}" ]]; then
-  echo "ERROR: fetched platform chart version ${fetched_platform_version:-unknown}; expected ${target_platform_version}." >&2
-  exit 1
+# Save the user-supplied values, not chart defaults from the older release.
+# Helm's --reuse-values would keep obsolete switches and old image defaults.
+backup_dir="${temp_dir}"
+if [[ "${MODE}" != "plan" ]]; then
+  backup_dir="${OPERATOR_BACKUP_DIR:-artifacts/operator-$(date -u +%Y%m%dT%H%M%SZ)}"
+  mkdir -p "$(dirname "${backup_dir}")"
+  mkdir -m 700 "${backup_dir}"
+  echo "==> Saving release history, overrides and manifests in ${backup_dir}"
+fi
+for entry in "${KAI_NAMESPACE}:${KAI_RELEASE}" "${GROVE_NAMESPACE}:${GROVE_RELEASE}" \
+             "${DYNAMO_PLATFORM_NAMESPACE}:${DYNAMO_PLATFORM_RELEASE}"; do
+  ns="${entry%:*}"
+  release="${entry#*:}"
+  release_helm get values "${release}" -n "${ns}" -o json > "${backup_dir}/${release}.json"
+  if [[ "${MODE}" != "plan" ]]; then
+    release_helm history "${release}" -n "${ns}" -o json > "${backup_dir}/${release}-history.json"
+    release_helm get manifest "${release}" -n "${ns}" > "${backup_dir}/${release}-manifest.yaml"
+  fi
+done
+"${PYTHON}" scripts/operator_upgrade.py values grove \
+  < "${backup_dir}/${GROVE_RELEASE}.json" > "${temp_dir}/values-grove.json"
+"${PYTHON}" scripts/operator_upgrade.py values platform \
+  < "${backup_dir}/${DYNAMO_PLATFORM_RELEASE}.json" > "${temp_dir}/values-platform.json"
+
+fetch_chart() {
+  local url="$1" file="$2" expected="$3" fetched
+  "${CURL}" --fail --silent --show-error --location --retry 2 --max-time 120 \
+    --output "${file}" "${url}"
+  fetched="$(release_helm show chart "${file}" | awk '/^version:/ {print $2}')"
+  if [[ "${fetched}" != "${expected}" ]]; then
+    echo "ERROR: fetched chart version ${fetched:-unknown}; expected ${expected}." >&2
+    return 1
+  fi
+}
+
+kai_chart="${temp_dir}/kai-scheduler-${target_kai_version}.tgz"
+fetch_chart "${KAI_CHART_BASE_URL}/${target_kai_version}/${kai_chart##*/}" \
+  "${kai_chart}" "${target_kai_version}"
+release_helm pull "${GROVE_CHART}" --version "${target_grove_version}" --destination "${temp_dir}"
+for version in "${platform_steps[@]}"; do
+  file="dynamo-platform-${version}.tgz"
+  fetch_chart "${DYNAMO_PLATFORM_CHART_BASE_URL}/${file}" "${temp_dir}/${file}" "${version}"
+done
+
+# Site overrides take precedence, including KAI's existing GPU sharing policy.
+# Explicit compatibility settings apply to all three releases on replay.
+kai_args=(
+  upgrade "${KAI_RELEASE}" "${kai_chart}" --namespace "${KAI_NAMESPACE}" --reset-values
+  --values "${KAI_VALUES}" --values "${backup_dir}/${KAI_RELEASE}.json"
+  --set-string scheduler.args.default-staleness-grace-period=-1s
+)
+grove_args=(
+  upgrade "${GROVE_RELEASE}" "${temp_dir}/grove-charts-${target_grove_version}.tgz"
+  --namespace "${GROVE_NAMESPACE}" --reset-values
+  --values "${GROVE_RESOURCE_VALUES}" --values "${temp_dir}/values-grove.json"
+  --set priorityClass.enabled=true --set config.server.healthProbes.enable=true
+)
+platform_upgrade() {
+  local version="$1"
+  shift
+  release_helm upgrade "${DYNAMO_PLATFORM_RELEASE}" "${temp_dir}/dynamo-platform-${version}.tgz" \
+    --namespace "${DYNAMO_PLATFORM_NAMESPACE}" --reset-values \
+    --values "${PLATFORM_STORAGE_VALUES}" --values "${temp_dir}/values-platform.json" \
+    --set global.grove.enabled=true --set global.kai-scheduler.enabled=true \
+    --set global.nats.install=true \
+    --set-string "dynamo-operator.dynamo.groveTerminationDelay=${GROVE_TERMINATION_DELAY}" "$@"
+}
+
+preview() {
+  local installed="$1" release="$2"
+  shift 2
+  "$@" --dry-run=server --hide-secret -o json |
+    "${PYTHON}" scripts/operator_upgrade.py compare "${installed}" "${backup_dir}/${release}.json"
+}
+
+echo "==> Server-side dry runs for KAI, Grove and each Dynamo chart"
+kai_action="$(preview "${installed_kai_version}" "${KAI_RELEASE}" release_helm "${kai_args[@]}")"
+grove_action="$(preview "${installed_grove_version}" "${GROVE_RELEASE}" release_helm "${grove_args[@]}")"
+echo "==> KAI ${target_kai_version}: ${kai_action}, Grove ${target_grove_version}: ${grove_action}"
+for version in "${platform_steps[@]}"; do
+  platform_action="$(preview "${platform_version}" "${DYNAMO_PLATFORM_RELEASE}" platform_upgrade "${version}")"
+  echo "==> Dynamo ${version}: ${platform_action}"
+done
+if [[ "${MODE}" == "plan" ]]; then
+  echo "==> Chart dry runs passed. Helm runs upgrade hooks only during the live upgrade."
+  exit 0
 fi
 
-grove_args=(
-  upgrade "${GROVE_RELEASE}" "${GROVE_CHART}"
-  --namespace "${GROVE_NAMESPACE}"
-  --version "${target_grove_version}"
-  --reset-then-reuse-values
-  --values "${GROVE_RESOURCE_VALUES}"
-  --set crdInstaller.enabled=true
-  --set priorityClass.enabled=true
-  --set config.server.healthProbes.enable=true
-  --history-max 10
-)
-platform_args=(
-  upgrade "${DYNAMO_PLATFORM_RELEASE}" "${platform_chart}"
-  --namespace "${DYNAMO_PLATFORM_NAMESPACE}"
-  --reset-then-reuse-values
-  --values "${PLATFORM_STORAGE_VALUES}"
-  --set global.grove.enabled=true
-  --set global.kai-scheduler.enabled=true
-  --set global.nats.install=true
-  --set-string "dynamo-operator.dynamo.groveTerminationDelay=${GROVE_TERMINATION_DELAY}"
-  --history-max 10
-)
+# The broader recovery command also reapplies resource settings on current charts.
+if [[ "${MODE}" == "apply" ]]; then
+  reserve_dedicated_gpu_nodes
+fi
+if [[ "${MODE}" == "apply" || "${kai_action}" == "upgrade" ]]; then
+  echo "==> Upgrading KAI Scheduler to ${target_kai_version}"
+  release_helm "${kai_args[@]}" --wait --timeout "${HELM_TIMEOUT}"
+fi
+check_kai
 
-echo "==> Server-side dry-run: Grove ${target_grove_version}"
-"${HELM}" "${grove_args[@]}" --dry-run=server --hide-secret >/dev/null
-echo "==> Server-side dry-run: Dynamo ${target_platform_version} with recovery delay ${GROVE_TERMINATION_DELAY}"
-"${HELM}" "${platform_args[@]}" --dry-run=server --hide-secret >/dev/null
+if [[ "${MODE}" == "apply" || "${grove_action}" == "upgrade" ]]; then
+  prepare_grove_topology_crd_migration
+  echo "==> Upgrading Grove to ${target_grove_version} with beta CRD storage"
+  # The beta webhook must remain available for the upstream downgrade migration.
+  release_helm "${grove_args[@]}" --wait --timeout "${HELM_TIMEOUT}"
+  apply_deployment_resource_patch "${GROVE_NAMESPACE}" grove-operator "${GROVE_INIT_RESOURCE_PATCH}"
+else
+  kube rollout status deployment/grove-operator -n "${GROVE_NAMESPACE}" --timeout="${HELM_TIMEOUT}"
+fi
+check_grove_apis
 
-reserve_dedicated_gpu_nodes
-
-echo "==> Upgrading Grove to ${target_grove_version} with CRD reconciliation, priority, and health probes"
-"${HELM}" "${grove_args[@]}" \
-  --atomic --cleanup-on-fail --wait --timeout "${HELM_TIMEOUT}"
-apply_deployment_resource_patch "${GROVE_NAMESPACE}" grove-operator "${GROVE_INIT_RESOURCE_PATCH}"
-
-echo "==> Upgrading Dynamo to ${target_platform_version} and setting Grove termination delay ${GROVE_TERMINATION_DELAY}"
-"${HELM}" "${platform_args[@]}" \
-  --atomic --cleanup-on-fail --wait --timeout "${HELM_TIMEOUT}"
-apply_deployment_resource_patch "${DYNAMO_PLATFORM_NAMESPACE}" \
-  dynamo-platform-dynamo-operator-controller-manager "${PLATFORM_INIT_RESOURCE_PATCH}"
+for version in "${platform_steps[@]}"; do
+  manager="${DYNAMO_PLATFORM_RELEASE}-dynamo-operator-controller-manager"
+  if [[ "${MODE}" == "apply" || "${platform_action}" == "upgrade" ]]; then
+    echo "==> Upgrading Dynamo platform to ${version}"
+    platform_upgrade "${version}" --wait --timeout "${HELM_TIMEOUT}"
+    apply_deployment_resource_patch "${DYNAMO_PLATFORM_NAMESPACE}" "${manager}" "${PLATFORM_INIT_RESOURCE_PATCH}"
+  else
+    kube rollout status "deployment/${manager}" -n "${DYNAMO_PLATFORM_NAMESPACE}" --timeout="${HELM_TIMEOUT}"
+  fi
+  # Full recovery repairs stale and failed pods below before waiting for graphs.
+  if [[ "${MODE}" == "operator" ]]; then
+    graphs="$(kube get dynamographdeployments.nvidia.com --namespace "${MODEL_NAMESPACE}" -o name)"
+    if [[ -n "${graphs}" ]]; then
+      kube wait dynamographdeployments.nvidia.com --namespace "${MODEL_NAMESPACE}" \
+        --all --for=condition=Ready --timeout="${RECOVERY_TIMEOUT}"
+    fi
+  fi
+done
+if [[ "${MODE}" == "operator" ]]; then
+  echo "==> Controller upgrade complete"
+  exit 0
+fi
 
 # LWS can be installed separately from the platform chart. Preserve its local
 # requests and architecture placement whenever this maintenance path runs.
-lws_deployment="$("${KUBECTL}" --context "${EXPECTED_CONTEXT}" get deployment lws-controller-manager \
+lws_deployment="$(kube get deployment lws-controller-manager \
   --namespace "${LWS_NAMESPACE}" --ignore-not-found --output name)"
 if [[ -n "${lws_deployment}" ]]; then
   apply_deployment_resource_patch "${LWS_NAMESPACE}" lws-controller-manager "${LWS_RESOURCE_PATCH}"

@@ -1,8 +1,9 @@
 # Scheduling controller resource patches
 
-`make scheduling-resilience` reapplies these strategic merge patches after the
-corresponding Grove and Dynamo platform Helm upgrades, then waits for each
-Deployment rollout. The script checks the expected Kubernetes context, verifies
+`make upgrade-dynamo-operator` reapplies the Grove and Dynamo init container
+requests after their Helm upgrades and waits for each Deployment rollout.
+`make scheduling-resilience` also reconciles LWS. The script checks the
+expected Kubernetes context, verifies
 that named containers exist, performs a server dry-run, and uses the observed
 resource version to reject concurrent changes. Existing resource limits and
 other container fields remain intact.
