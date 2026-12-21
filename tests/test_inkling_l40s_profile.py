@@ -49,17 +49,27 @@ class InklingL40STests(unittest.TestCase):
             for field, payload in [("configSha256", b"config"), ("weightsSha256", b"weights")]:
                 stage = stage.replace(adapter[field], hashlib.sha256(payload).hexdigest())
             cold = """hf() {
+                printf '%s\\n' "$@" > "$adapter_dir/download-args"
                 mkdir -p "$adapter_dir/vllm"
                 printf config > "$adapter_dir/vllm/adapter_config.json"
                 printf weights > "$adapter_dir/vllm/adapter_model.safetensors"
             }
             """
             subprocess.run(["bash", "-euc", cold + stage], check=True)
+            self.assertEqual(Path(tmp, "download-args").read_text().splitlines(), [
+                "download", adapter["repository"], "--revision", adapter["revision"],
+                "vllm/adapter_config.json", "vllm/adapter_model.safetensors", "--local-dir", tmp,
+            ])
             subprocess.run(["bash", "-euc", "hf() { exit 99; }\n" + stage], check=True)
-            Path(tmp, "vllm/adapter_model.safetensors").write_bytes(b"corrupt")
-            bad = subprocess.run(["bash", "-euc", "hf() { :; }\n" + stage], capture_output=True)
-            self.assertIn(b"LoRA digest mismatch", bad.stderr)
-            self.assertNotEqual(bad.returncode, 0)
+            for name in ("adapter_config.json", "adapter_model.safetensors"):
+                with self.subTest(corrupt=name):
+                    Path(tmp, "vllm", name).write_bytes(b"corrupt")
+                    bad = subprocess.run(["bash", "-euc", "hf() { :; }\n" + stage], capture_output=True)
+                    self.assertIn(b"LoRA digest mismatch", bad.stderr)
+                    self.assertNotEqual(bad.returncode, 0)
+                    # Repair the pair, then restart with the Hub unavailable.
+                    subprocess.run(["bash", "-euc", cold + stage], check=True)
+                    subprocess.run(["bash", "-euc", "hf() { exit 99; }\n" + stage], check=True)
 
     def test_two_gpu_worker_keeps_the_measured_prefill_settings(self):
         graph = graph_services(PROFILE)
