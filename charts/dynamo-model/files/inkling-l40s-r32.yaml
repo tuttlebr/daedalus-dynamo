@@ -1,32 +1,40 @@
-# vLLM f2f9edcac indexes LoRA launch parameters by slots (including base),
-# projection slices, tokens, K and N. It chooses the nearest token count.
-# Pin both sides of 4/5 and 127/128 to keep the original prefill partitions.
+# vLLM f2f9edcac chooses the nearest batch, K, then N. Mark both sides
+# of each change. Seven DSpark proposals and an anchor occupy eight
+# rows per request. Shrink uses 256-column splits through 127 rows.
 NVIDIA_L40S_SHRINK.json:
   "2":
     "1":
-      "4":
+      # The single projection has one shrink configuration up to
+      # this boundary, including the one-token case.
+      "127":
         "1536":
           "32": &small {block_m: 16, block_n: 16, block_k: 256, split_k: 6, num_warps: 4, num_ctas: 1, num_stages: 2}
         "2304":
-          "32": {<<: *small, split_k: 9}
-      "5": &tail
+          "32": &input {<<: *small, split_k: 9}
+      "128": &middle
         "2304":
-          "32": {<<: *small, block_m: 32, split_k: 64}
-      "127": *tail
-      "128": &prefill
+          "32": &medium {<<: *small, block_m: 64, block_n: 32, block_k: 32, split_k: 8, num_stages: 3}
+      "1536": *middle
+      "1537": &large
         "2304":
-          "32": &regular {<<: *small, block_m: 32, block_k: 32, split_k: 8}
-      "4096": &large
-        "2304":
-          "32": {<<: *regular, block_m: 128, block_n: 32}
+          "32": {<<: *medium, block_m: 128, num_stages: 2}
     "4": &packed
-      "4":
+      "4": &wide
         "2304":
-          "32": {<<: *small, block_n: 32, split_k: 9}
-      "5": *tail
+          "32": {<<: *input, block_n: 32}
+      "5": &verify
+        "2304":
+          "32": *input
+      "16": *verify
+      "17": *wide
+      "32": *wide
+      "33": &tail
+        "2304":
+          "32": {<<: *input, block_m: 32, block_n: 32}
       "127": *tail
-      "128": *prefill
-      "4096": *large
+      "128": *middle
+      "511": *middle
+      "512": *large
     "6": *packed
 NVIDIA_L40S_EXPAND_TRUE.json:
   "2":
@@ -35,18 +43,39 @@ NVIDIA_L40S_EXPAND_TRUE.json:
         "32":
           "512": &expand {block_m: 16, block_n: 64, block_k: 32, num_warps: 4, num_ctas: 1, num_stages: 2}
           "2304": {<<: *expand, block_n: 128}
-          "201024": {<<: *expand, block_m: 64, block_n: 128}
-      "5":
+          "201024": &wide_output {<<: *expand, block_m: 64, block_n: 128}
+      "5": &decode
         "32":
-          "2304": {<<: *expand, block_m: 64, block_n: 128}
+          "512": {<<: *expand, block_n: 32}
+          "2304": *expand
+          "201024": *wide_output
+      "32": *decode
+      "33": &continuation
+        "32":
+          # Both the 512- and 2,304-wide projections use this tile.
+          "2304": {<<: *expand, block_m: 32}
+          "201024": *wide_output
+      "1536": *continuation
+      "1537":
+        "32":
+          "2304": *wide_output
     "4": &packed_expand
       "4":
         "32":
           "1536": *expand
-      "5":
+      "5": &verify_expand
+        "32":
+          "1536": {<<: *expand, block_n: 32}
+      "32": *verify_expand
+      "33": &short
         "32":
           "1536": {<<: *expand, block_m: 64}
-      "4096":
+      "511": *short
+      "512": &long
         "32":
           "1536": {<<: *expand, block_m: 128}
+      "2048": *long
+      "2049":
+        "32":
+          "1536": *wide_output
     "6": *packed_expand

@@ -1,3 +1,14 @@
+{{- if .Values.worker.inklingKernelProfile }}
+{{- $worker := .Values.worker }}
+{{- if or (ne .Values.model.id "thinkingmachines/Inkling-2-Mini")
+          (ne .Values.model.deploymentMode "direct")
+          (ne .Values.model.backendFramework "vllm")
+          (ne (index $worker.nodeSelector "nvidia.com/gpu.product") "NVIDIA-L40S")
+          (ne (int $worker.gpu) 2)
+          (ne (int (index $worker.vllmOptions "tensor-parallel-size")) 2) }}
+{{- fail "worker.inklingKernelProfile requires direct Inkling-2-Mini vLLM on two L40S GPUs with TP2" }}
+{{- end }}
+{{- end }}
 {{- if eq .Values.model.deploymentMode "direct" }}
 # This template uses the v1alpha1 services/pvcs schema. Migrating to v1beta1
 # also requires converting the spec to components/podTemplate.
@@ -720,6 +731,9 @@ spec:
               )
               exec python3 -m dynamo.sglang "${SGLANG_ARGS[@]}"
               {{- else }}
+              {{- if eq .Values.worker.inklingKernelProfile "l40s-tp2" }}
+              {{- include "dynamo-model.inklingKernels" . | nindent 14 }}
+              {{- end }}
               {{- with .Values.worker.loraAdapter }}
               {{- if eq .kernelProfile "inkling-l40s-r32" }}
               {{- include "dynamo-model.inklingLora" $ | nindent 14 }}

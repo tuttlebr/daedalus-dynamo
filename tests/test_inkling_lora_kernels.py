@@ -58,22 +58,41 @@ class InklingKernelTests(unittest.TestCase):
             (1, 1536, 2304), (1, 2304, 512), (4, 2304, 1536), (6, 2304, 1536)
         ]:
             for tokens in (
-                1, 2, 3, 4, 5, 8, 16, 24, 32, 127, 128,
-                2050, 2051, 2112, 2113, 4096, 4097, 8192,
+                1, 2, 3, 4, 5, 8, 16, 17, 24, 32, 33, 64, 127, 128, 129,
+                511, 512, 513, 1024, 1536, 1537, 2048, 2049, 4096, 8192,
             ):
                 with self.subTest(slices=slices, tokens=tokens, width=width):
                     a = lookup(shrink, slices, tokens, width, 32)
                     b = lookup(expand, slices, tokens, 32, output)
                     self.assertEqual(a["block_k"], 256 if tokens < 128 else 32)
                     self.assertEqual(b["block_k"], 32)
-                    if tokens <= 4:
+                    packed = slices > 1
+                    if tokens < 128:
                         self.assertEqual(a["split_k"] * a["block_k"], width)
-                        self.assertEqual((a["block_m"], b["block_m"]), (16, 16))
+                        self.assertEqual(a["block_m"], 32 if packed and tokens > 32 else 16)
+                        wide = packed and not 5 <= tokens <= 16
+                        self.assertEqual(a["block_n"], 32 if wide else 16)
                     else:
-                        self.assertEqual(a["split_k"], 64 if tokens < 128 else 8)
-                        self.assertEqual(a["block_m"], 128 if tokens > 2112 else 32)
-                        wide = slices > 1 and tokens > 2050
-                        self.assertEqual(b["block_m"], 128 if wide else 64)
+                        self.assertEqual(a["split_k"], 8)
+                        medium = tokens < (512 if packed else 1537)
+                        self.assertEqual(a["block_m"], 64 if medium else 128)
+                        self.assertEqual(a["block_n"], 32)
+                        self.assertEqual(a["num_stages"], 3 if medium else 2)
+
+                    if tokens <= 32:
+                        tile = 64 if output == 2304 else 32
+                        expected = (16, tile * (2 if tokens <= 4 else 1))
+                    elif packed and tokens <= 2048:
+                        expected = (64 if tokens < 512 else 128, 64)
+                    elif not packed and tokens <= 1536:
+                        expected = (32, 64)
+                    else:
+                        expected = (64, 128)
+                    self.assertEqual((b["block_m"], b["block_n"]), expected)
+
+        for tokens in (1, 4, 5, 8, 16, 24, 32, 33, 127, 128, 1536, 1537, 8192):
+            logits = lookup(expand, 1, tokens, 32, 201024)
+            self.assertEqual((logits["block_m"], logits["block_n"]), (64, 128))
 
     def test_disabling_tuning_keeps_both_models(self):
         result = render("worker.loraAdapter.kernelProfile=null")

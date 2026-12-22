@@ -99,6 +99,7 @@
     "worker": {
       "type": "object",
       "properties": {
+        "inklingKernelProfile": { "enum": ["l40s-tp2", null] },
         "useModelCacheSnapshot": { "type": "boolean" },
         "runtimeProfile": { "type": "string", "pattern": "^[a-zA-Z0-9_./-]*$" },
         "unlimitedMemlock": { "type": "boolean" },

@@ -149,13 +149,113 @@ profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
 make render "$profile" HELM_ARGS='--set worker.vllmOptions.speculative-config=null --set worker.vllmOptions.no-async-scheduling=null --set worker.vllmOptions.max-num-batched-tokens=4096'
 ```
 
+### Prefill graphs for cached prompts
+
+The L40S worker captures separate CUDA graphs for prefill batches up to
+1,280 tokens. A cached conversation can have a long history and a short
+uncached suffix. Replaying these graphs reduces the launch overhead for
+that suffix. Larger prefills still use the 8,192-token batch limit.
+The decode graph sizes and the combined 524,288-token limit stay fixed.
+
+Extra graphs consume GPU memory and increase startup time. After changing
+the table, check the worker’s KV capacity, then replay full-window and
+concurrent prompts through the Dynamo frontend. To restore the image’s
+default prefill sizes, remove the `prefill_cudagraph_capture_token_sizes`
+entry and omit `compilation-config` if it is empty.
+
+### L40S attention and experts
+
+The two L40S GPUs share the same [worker profile](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml).
+Selecting `l40s-tp2` for `worker.inklingKernelProfile` applies the
+[kernel patch](../../charts/dynamo-model/files/inkling-l40s-tp2.patch) to
+the vLLM worker. Both model IDs use the following paths.
+
+- Full attention can batch one to four requests with different-length
+  continuations. For a prefill with at least one query of 22 or more
+  tokens and up to 8,192 tokens in total, a Triton program reads one
+  page index per 64 keys. Within each request the longest causal tiles
+  launch first. Short continuations use smaller tiles to spread the
+  work across the GPU. The worker checks the BF16 layout and the page
+  count before using 32-bit element offsets.
+- When each slot verifies eight tokens, the full-attention kernel keeps
+  the original 35 KV splits for one request and 17 for two through four.
+  It reads the two 64-key pages in each reduction tile with one pipeline
+  stage. The GPU can evict those keys and values first because the step
+  reads each tile once. The output stays in FP32 until the same split
+  reduction. Sliding windows, draft attention and other layouts keep
+  the bundled implementation.
+- With 8, 16, 24 or 32 input rows, each local expert uses one warp to
+  collect its routed slots into eight-row blocks. This covers one to four
+  requests verifying seven DSpark proposals each. Nonlocal slots receive
+  no expert output. The original route weights and combine step still apply.
+- Humming chooses its NVFP4 projection tiles from the expected number
+  of local slots, four per token on each rank. Both projections use two
+  thread blocks per SM. Batches of 689–1,392 tokens use 32-row tiles.
+  Larger batches through the recipe limit of 8,192 use 64-row tiles.
+  The worker keeps the original K partition, FP32 accumulation and MXFP8
+  projection schedules.
+- The expert activation covers 1,152 columns per row. At the four
+  verification sizes and from 512 input tokens up, two adjacent programs
+  process 1,024 and 128 columns with the same SiTU function. The last
+  program reads exactly the remaining columns.
+
+Triton can generate extra attention variants as prompt lengths and
+padding change. The profile lets the attention kernels reuse code across
+different alignments of the sequence length array, token counts and the
+log-sum-exp stride. It does the same for the split merge's token counts.
+The tensor data types, head and page layout checks and specialization of
+the matrix loads stay in place. After a runtime upgrade, repeat a cold
+request at a non-aligned length and compare the generated instructions
+and output bits before retaining these settings.
+
+The [installer](../../charts/dynamo-model/templates/_inkling-l40s-tp2.tpl)
+checks the original files, stages the edits together and checks every
+result before replacing files in the worker. An unknown source version
+skips the profile. If a replacement fails, the installer restores the
+original files. It stops startup if restoration fails. The model cache
+and frontend remain unchanged. After an image upgrade, look for
+`Using Inkling L40S TP2 kernels` in the worker log.
+
+To check the packaged patch against an image, point `INKLING_OPS_DIR`
+at the original `vllm/models/inkling2/nvidia/ops` directory copied from
+that image. Run the following test from the Dynamo repository root.
+It applies the rendered installer twice in a temporary directory and
+compiles the resulting Python files. Before updating either set of hashes,
+compare both GPU ranks against the bundled kernels. Check attention output
+and log-sum-exp values on partially filled pages and compare only local
+expert rows.
+
+```bash
+INKLING_OPS_DIR=/path/to/ops python3 -m unittest discover -s tests -p test_inkling_l40s_kernels.py
+```
+
+To preview the bundled attention and expert kernels with the current
+LoRA settings, run the following command. Removing the field from the
+recipe has the same effect on the next deployment.
+
+```bash
+profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
+make render "$profile" HELM_ARGS='--set worker.inklingKernelProfile=null'
+```
+
 ### L40S LoRA kernels
 
 The L40S TP2 recipe selects `worker.loraAdapter.kernelProfile: inkling-l40s-r32`.
 The [Triton settings](../../charts/dynamo-model/files/inkling-l40s-r32.yaml)
-cover the rank-32 attention projections in this vLLM build. At one to four
-tokens per step they divide each input into 256-column partitions, six for
-a width of 1,536 and nine for 2,304. Larger prefill chunks use wider tiles.
+cover the rank-32 attention projections in this vLLM build. Through 127
+rows they divide the input into 256-column partitions, six for a width
+of 1,536 and nine for 2,304. Seven proposals plus an anchor occupy eight
+rows per request. Larger prefills retain eight splits and 32-column K
+tiles. Packed projections have more parallel work per row, so they
+switch to 128-row shrink tiles at 512 rows. Single projections switch
+above 1,536. Expansion keeps the original logits tile at all sizes.
+
+vLLM selects the nearest entry at each level of the table. Pin both
+sides of a batch threshold when editing the file. Check both packed
+and single projections, mixed requests and the first batch size
+above each threshold. The shrink path uses FP32 atomic additions.
+Check its variation against repeated runs of the same build and compare
+expansion results with a shared FP32 reduction.
 
 Inkling multiplies by the base weights itself, then calls vLLM to add the
 adapter output. The [worker patch](../../charts/dynamo-model/files/inkling-l40s-r32.patch)
@@ -171,7 +271,7 @@ After an image change, check for `Using Inkling BF16 LoRA accumulation` and
 both `Using tuned LoRA kernel configs` messages. Rerun the two-rank numerical
 and serving tests before updating either digest.
 
-To render the standard kernels with the adapter still enabled, run the
+To render the standard LoRA kernels with the adapter still enabled, run the
 following command from this checkout.
 
 ```bash
@@ -179,9 +279,10 @@ profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
 make render "$profile" HELM_ARGS='--set worker.loraAdapter.kernelProfile=null'
 ```
 
-The kernel setting only changes LoRA execution. To restore the original
-worker, follow the single-token decoding instructions above and remove
-`worker.loraAdapter.kernelProfile`. Keep the adapter name, weights and
+This setting only changes LoRA execution. To restore single-token decoding
+with all bundled kernels, follow the single-token decoding instructions
+above and remove both `worker.loraAdapter.kernelProfile` and
+`worker.inklingKernelProfile`. Keep the adapter name, weights and
 rank in place. The upgrade replaces the only worker. Check both IDs on
 the frontend, then allow the inference Gateway's 30-second catalog refresh
 to report 524,288 tokens for each. Test a real continuation from each client.

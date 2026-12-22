@@ -1,0 +1,336 @@
+--- a/moe_sm90.py
++++ b/moe_sm90.py
+@@ -122,8 +122,19 @@
+     """bf16 softcapped SwiGLU of a local row times its routing weight."""
+     row = tl.program_id(0)
++    start = tl.program_id(1) * BLOCK
++    if N % BLOCK:
++        # One adjacent pair of programs per local row. The tail reuses
++        # the original 128-column SiTU so neither tile reads past N.
++        tl.static_assert(N == 1152 and BLOCK == 1024)
++        start = (row % 2) * BLOCK
++        row = row // 2
+     if tl.load(Src2Dst + row) < 0:
+         return
+-    start = tl.program_id(1) * BLOCK
+     gamma = tl.load(Weights + row)
++    if N % BLOCK:
++        if start == BLOCK:
++            y = _situ(GateUp, row, BLOCK, gamma, N, 128, GATE_CAP, UP_CAP)
++            tl.store(Out + row * N + BLOCK + tl.arange(0, 128), y.to(tl.bfloat16))
++            return
+     values = _situ(GateUp, row, start, gamma, N, BLOCK, GATE_CAP, UP_CAP)
+     tl.store(Out + row * N + start + tl.arange(0, BLOCK), values.to(tl.bfloat16))
+@@ -136,4 +147,5 @@
+     gate_cap: float,
+     up_cap: float,
++    l40s: bool = False,
+ ) -> torch.Tensor:
+     """`activation.swiglu_quantize`'s SiTU of the interleaved (gate, up)
+@@ -143,6 +155,10 @@
+     block = 256 if n % 256 == 0 else 128
+     assert n % block == 0
++    grid = (rows, n // block)
++    if l40s and n == 1152 and (rows in (64, 128, 192, 256) or rows >= 4096):
++        block = 1024
++        grid = (2 * rows, 1)
+     out = torch.empty((rows, n), dtype=torch.bfloat16, device=gate_up.device)
+-    _swiglu_kernel[(rows, n // block)](
++    _swiglu_kernel[grid](
+         gate_up,
+         weights,
+@@ -153,7 +169,76 @@
+         GATE_CAP=gate_cap,
+         UP_CAP=up_cap,
+-        num_warps=2,
++        num_warps=8 if block == 1024 else 2,
+     )
+     return out
++
++
++@triton.jit
++def _align_l40s_kernel(
++    Ids, Rows, Experts, Count, N: tl.constexpr, R: tl.constexpr,
++):
++    # One warp per local expert. Each computes the same small histogram
++    # so it can write its own blocks without a cross-block prefix scan.
++    expert = tl.program_id(0)
++    idx = tl.arange(0, R)
++    ids = tl.load(Ids + idx, mask=idx < N, other=-1)
++    counts = tl.histogram(ids, 64, mask=ids >= 0)
++    blocks = (counts + 7) // 8
++    start = tl.sum(tl.where(tl.arange(0, 64) < expert, blocks, 0), 0)
++    total = tl.sum(blocks, 0)
++    if expert == 0:
++        tl.store(Count, total * 8)
++
++    # Compact matching routes, then pad the last block with the sentinel
++    # N. The local expert never reads another expert's rows.
++    match = ids == expert
++    size = tl.sum(match.to(tl.int32), 0)
++    prefix = tl.cumsum(match.to(tl.int32), 0)
++    slot = tl.where(match, prefix - 1, size + idx - prefix)
++    used = slot < ((size + 7) // 8) * 8
++    tl.store(Rows + start * 8 + slot, tl.where(match, idx, N), mask=used)
++    tl.store(Experts + start + slot // 8, expert, mask=used & (slot % 8 == 0))
++
++    # Up to 256 routes and seven padding rows per expert fit in 704
++    # entries. Clear the unused tail even for an entirely nonlocal batch.
++    extra = tl.arange(0, 16)
++    tail = total * 8 + expert * 16 + extra
++    tl.store(Rows + tail, N, mask=tail < N + 64 * 7)
++    tl.store(Experts + tail // 8, 0, mask=(tail < N + 64 * 7) & (extra % 8 == 0))
++
++
++def _align_l40s(ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++    n = ids.numel()
++    capacity = n + 64 * 7
++    rows = ids.new_empty((capacity,))
++    experts = ids.new_empty((capacity // 8,))
++    count = ids.new_empty((1,))
++    _align_l40s_kernel[(64,)](
++        ids, rows, experts, count, n, triton.next_power_of_2(n), num_warps=1
++    )
++    return rows, experts, count
++
++
++def _l40s_tuning(tuning: list) -> list:
++    # Each TP2 rank expects four local slots per token. Keep the K tiles
++    # and FP32 reductions while running two blocks per SM.
++    tuned = []
++    for lower, upper, config in tuning:
++        if (
++            2752 <= lower < upper <= 33152
++            and tuple(config["block_shape"])[1:] == (256, 64)
++            and tuple(config["warp_shape"])[2] == 64
++            and config["num_ctas_per_sm"] == 1
++        ):
++            rows = 32 if upper <= 5568 else 64
++            config = dict(
++                config,
++                block_shape=(rows, 256, 64),
++                warp_shape=(rows, 64, 64),
++                num_stages=3 if rows == 32 else 2,
++                num_ctas_per_sm=2,
++            )
++        tuned.append((lower, upper, config))
++    return tuned
+
+
+@@ -187,4 +272,13 @@
+         )
+
++        first = weights["w13"][0]
++        self._l40s = (
++            first.is_cuda
++            and first.shape[0] == 64
++            and tuple(shapes) == ((2304, 2304), (2304, 1152))
++            and input_schema is None
++            and not envs.VLLM_BATCH_INVARIANT
++            and torch.cuda.get_device_name(first.device) == "NVIDIA L40S"
++        )
+         self.configs = {}
+         self.tensors: dict[str, dict[str, torch.Tensor]] = {}
+@@ -230,4 +324,6 @@
+             for _, _, kernel_config in tuning:
+                 kernel_config["use_stream_k"] = False
++            if self._l40s and nvfp4:
++                tuning = _l40s_tuning(tuning)
+             self.configs[name] = config
+             self.tensors[name] = tensors
+@@ -302,7 +398,13 @@
+         block_m = {name: self._block_m(name, valid_rows) for name in ("w13", "w2")}
+         alignments = {
+-            size: moe_align_block_size(
+-                ids, size, self.num_experts, ignore_invalid_experts=True
+-            )[:3]
++            size: (
++                _align_l40s(ids)
++                if self._l40s and size == 8 and num_global_experts == 128
++                and topk == 8 and tokens in (8, 16, 24, 32)
++                and ids.dtype == torch.int32 and ids.is_contiguous()
++                else moe_align_block_size(
++                    ids, size, self.num_experts, ignore_invalid_experts=True
++                )[:3]
++            )
+             for size in set(block_m.values())
+         }
+@@ -310,5 +412,5 @@
+             "w13", x, rows, alignments[block_m["w13"]], topk, valid_rows
+         )
+-        activated = swiglu(gate_up, weights, src2dst, gate_cap, up_cap)
++        activated = swiglu(gate_up, weights, src2dst, gate_cap, up_cap, self._l40s)
+         del gate_up
+         return self._gemm(
+--- a/attention_l40s.py
++++ b/attention_l40s.py
+@@ -63,5 +63,6 @@
+
+
+-@triton.jit
++# Padded prompts can change alignment without changing the compiled instructions.
++@triton.jit(do_not_specialize_on_alignment=["SeqLens", "num_tokens", "stride_lse_h"])
+ def _rel_attention_l40s(
+     Q,
+@@ -103,4 +104,6 @@
+     BLOCK_N: tl.constexpr,
+     FAST_PREFIX: tl.constexpr = False,
++    DIRECT_PAGES: tl.constexpr = False,
++    STREAM_SPLITS: tl.constexpr = 0,
+ ):
+     TOKENS: tl.constexpr = BLOCK_M // G
+@@ -108,4 +111,13 @@
+     LOG2E: tl.constexpr = 1.4426950408889634
+     m_tile = tl.program_id(0)
++    if DIRECT_PAGES:
++        # Give the longest causal tiles a head start. Each program still
++        # visits all of its keys in increasing order.
++        tl.static_assert(FAST_PREFIX and MODE == 0 and PAGE == 64 and BLOCK_N == 64)
++        m_tile = tl.num_programs(0) - 1 - m_tile
++    if STREAM_SPLITS:
++        tl.static_assert(FAST_PREFIX and not DIRECT_PAGES and MODE == 2)
++        tl.static_assert(PAGE == 64 and BLOCK_N == 128 and D == 128)
++        num_splits = STREAM_SPLITS
+     kv_head = tl.program_id(1) // num_splits
+     split = tl.program_id(1) % num_splits
+@@ -162,13 +174,38 @@
+         tl.static_assert(not DRAFT and WINDOW == 0)
+         far_tiles = tl.maximum(0, (pos_lo - E + 1) // BLOCK_N)
++    if DIRECT_PAGES:
++        num_iters = n_hi
+     for i in range(num_iters):
+         n = n_lo + split + i * num_splits
++        if DIRECT_PAGES:
++            n = i
+         keys = n * BLOCK_N + tl.arange(0, BLOCK_N)
+         key_valid = keys < seqlen_k
+-        page = tl.load(block_table + keys // PAGE, mask=key_valid, other=0)
+-        kv_ptrs = (
+-            page.to(tl.int64) * stride_kv_blk + (keys % PAGE) * stride_kv_slot + kv_off
+-        )
+-        if K.dtype.element_ty.primitive_bitwidth == 8:
++        if STREAM_SPLITS:
++            # Verification keeps two adjacent pages per reduction tile.
++            # The last tile may have only its first page allocated.
++            lo = tl.load(block_table + n * 2)
++            hi = tl.load(block_table + n * 2 + 1, mask=n * 128 + 64 < seqlen_k, other=0)
++            slot = tl.arange(0, 128)
++            page = tl.where(slot < 64, lo, hi)
++            kv_ptrs = page * 65536 + kv_head * 256 + (slot % 64) * 1024
++        elif DIRECT_PAGES:
++            # Exactly one 64-key page per tile. The launch checks strides
++            # and bounds the largest BF16 element offset to signed int32.
++            page = tl.load(block_table + n)
++            kv_ptrs = page * 65536 + kv_head * 256 + tl.arange(0, 64) * 1024
++        else:
++            page = tl.load(block_table + keys // PAGE, mask=key_valid, other=0)
++            kv_ptrs = (
++                page.to(tl.int64) * stride_kv_blk + (keys % PAGE) * stride_kv_slot + kv_off
++            )
++        if STREAM_SPLITS:
++            # These keys and values are read once per verification step.
++            k = tl.load(K + kv_ptrs[None, :] + offs_d[:, None], eviction_policy="evict_first")
++        elif DIRECT_PAGES:
++            # Every page is allocated in full. The score mask excludes
++            # invalid keys. Keep the V mask so NaN padding cannot leak.
++            k = tl.load(K + kv_ptrs[None, :] + offs_d[:, None])
++        elif K.dtype.element_ty.primitive_bitwidth == 8:
+             k = _load_fp8_kv(K, kv_ptrs, key_valid, q.dtype, D).T
+         else:
+@@ -197,5 +234,9 @@
+             s = tl.where(visible, s, float("-inf"))
+         m_new = tl.maximum(m_i, tl.max(s, 1))
+-        m_safe = tl.where(m_new == float("-inf"), 0.0, m_new)
++        if DIRECT_PAGES:
++            # A single full-attention split always starts with a visible key.
++            m_safe = m_new
++        else:
++            m_safe = tl.where(m_new == float("-inf"), 0.0, m_new)
+         alpha = tl.exp2(m_i - m_safe)
+         p = tl.exp2(s - m_safe[:, None])
+@@ -208,4 +249,5 @@
+                 mask=key_valid[:, None],
+                 other=0.0,
++                eviction_policy="evict_first" if STREAM_SPLITS else "",
+             ).to(q.dtype)
+         acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)
+--- a/attention.py
++++ b/attention.py
+@@ -440,5 +440,6 @@
+
+
+-@triton.jit
++# Padded prompts can change alignment without changing the compiled instructions.
++@triton.jit(do_not_specialize_on_alignment=["num_tokens", "num_actual_tokens"])
+ def _rel_decode_combine_kernel(
+     OPart,
+--- a/attention_sm90.py
++++ b/attention_sm90.py
+@@ -65,5 +65,6 @@
+
+
+-@triton.jit
++# Padded prompts can change alignment without changing the compiled instructions.
++@triton.jit(do_not_specialize_on_alignment=["SeqLens", "num_tokens", "stride_lse_h"])
+ def _rel_attention_kernel(
+     Q,
+@@ -319,12 +320,21 @@
+     kernel = _rel_attention_kernel
+     options = {}
++    block_n = 128 if block_m <= 32 else 64
++    stages = 2
++    prefill = mode == MODE_OUT_LSE and num_splits == 1 and 22 <= max_query_len <= num_tokens
++    verify = (
++        mode == MODE_PARTIAL and max_query_len == 8 and num_tokens == 8 * num_reqs
++        and num_splits == (35 if num_reqs == 1 else 17)
++    )
+     if (
+-        window == 0 and mode == MODE_OUT_LSE and num_splits == 1
+-        and num_reqs == 1 and max_query_len in (2048, 4096, 8192)
+-        and q.shape == (max_query_len, 12, 128) and q.stride() == (1536, 128, 1)
++        window == 0 and (prefill or verify)
++        and 1 <= num_reqs <= 4 and num_tokens <= 8192
++        and q.shape[1:] == (12, 128) and q.stride() == (1536, 128, 1)
+         and q.dtype == key_cache.dtype == value_cache.dtype == torch.bfloat16
+         and key_cache.shape[1:] == (64, 4, 128)
++        and key_cache.shape[0] <= 32768 and block_table.dtype == torch.int32
+         and key_cache.stride() == (65536, 1024, 256, 1)
+-        and rel_logits is not None and rel_logits.shape == (max_query_len + 128, 12, 1280)
++        and rel_logits is not None and rel_logits.shape[1:] == (12, 1280)
++        and rel_logits.shape[0] >= q.shape[0] + 128
+         and rel_logits.dtype == torch.bfloat16 and out.dtype == lse.dtype == torch.float32
+         and _is_l40s(q.device)
+@@ -332,5 +342,22 @@
+         from .attention_l40s import _rel_attention_l40s
+         kernel = _rel_attention_l40s
+-        options = {"FAST_PREFIX": True}
++        if verify:
++            # DSpark verifies eight tokens per slot. Keep every KV split
++            # and its reduction order, and stream the two-page tiles.
++            options = {"FAST_PREFIX": True, "STREAM_SPLITS": num_splits}
++            stages = 1
++        else:
++            options = {"FAST_PREFIX": True, "DIRECT_PAGES": True}
++            # Four KV heads on 142 SMs allow 35 query tiles in one wave.
++            # Bound the number of nonempty tiles from the total query count,
++            # allowing for one partial tile per request without reading the GPU.
++            for tile in (16, 32, 64):
++                width = tile // group
++                if q.shape[0] + (num_reqs - 1) * (width - 1) <= 35 * width:
++                    block_m = tile
++                    grid = (triton.cdiv(max_query_len, width), num_kv_heads, num_reqs)
++                    break
++            block_n = 64
++            stages = 3 if block_m < 128 else 2
+     kernel[grid](
+         q,
+@@ -367,7 +394,7 @@
+         MODE=mode,
+         BLOCK_M=block_m,
+-        BLOCK_N=64 if block_m >= 128 else 128 if block_m <= 32 else 64,
++        BLOCK_N=block_n,
+         num_warps=8 if block_m >= 128 else 4,
+-        num_stages=2,
++        num_stages=stages,
+         **options,
+     )

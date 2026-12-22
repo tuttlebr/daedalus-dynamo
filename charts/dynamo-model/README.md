@@ -46,12 +46,18 @@ uses the pinned Hub revision if either digest fails. A failed download or a
 second digest mismatch stops startup. See the [Inkling example](../../runtime/inkling-2-mini/README.md#codex-adapter-on-l40s)
 for gateway registration and rollback.
 
-The optional `worker.loraAdapter.kernelProfile` selects the
+The optional `worker.inklingKernelProfile` selects
+[L40S TP2 attention and expert kernels](../../runtime/inkling-2-mini/README.md#l40s-attention-and-experts)
+for both Inkling IDs. The worker checks the pinned vLLM sources and the
+patched files before installing them in its writable layer. A different
+build keeps its bundled kernels. Leave the field unset to disable this profile.
+
+The separate `worker.loraAdapter.kernelProfile` selects the
 [Inkling L40S TP2 tuning](../../runtime/inkling-2-mini/README.md#l40s-lora-kernels).
 The chart mounts a read-only ConfigMap on the worker and sets
 `VLLM_TUNED_CONFIG_FOLDER`. The ConfigMap name includes a digest of the tables
 so edits replace the worker. The pinned worker also uses `patch` to enable
-direct BF16 accumulation. Leave the field unset for standard vLLM kernels.
+direct BF16 accumulation. Leave this field unset for standard LoRA kernels.
 
 Direct SGLang graphs launch `python3 -m dynamo.sglang`. Each entry in
 `worker.sglangArgs` supplies one literal argument. The frontend and worker can

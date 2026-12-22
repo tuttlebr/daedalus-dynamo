@@ -1,4 +1,5 @@
 import hashlib
+import json
 import shlex
 import subprocess
 import tempfile
@@ -90,6 +91,14 @@ class InklingL40STests(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertEqual(argv.count(flag), 1)
                 self.assertEqual(argv[argv.index(flag) + 1], value)
+        self.assertEqual(argv.count("--compilation-config"), 1)
+        compilation = json.loads(argv[argv.index("--compilation-config") + 1])
+        self.assertEqual(compilation, {
+            "prefill_cudagraph_capture_token_sizes": [
+                1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 128, 160, 192,
+                256, 320, 384, 448, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280,
+            ],
+        })
         self.assertIn("--enable-multimodal", argv)
         self.assertNotIn("--enforce-eager", argv)
         self.assertNotIn("--disable-custom-all-reduce", argv)

@@ -42,6 +42,7 @@ worker:
   sharedMemorySize: 4Gi
   livenessFailureThreshold: 30
   useModelCacheSnapshot: true
+  inklingKernelProfile: l40s-tp2
   loraAdapter:
     name: inkling-codex
     rank: 32
@@ -64,6 +65,12 @@ worker:
     max-num-batched-tokens: 8192
     max-num-seqs: 4
     gpu-memory-utilization: "0.90"
+    # Replay frequent prompt tails without expanding the decode graph set.
+    compilation-config:
+      prefill_cudagraph_capture_token_sizes: [
+        1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 128, 160, 192,
+        256, 320, 384, 448, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280,
+      ]
     kv-cache-dtype: auto
     reasoning-parser: inkling
     # The bundled draft uses an eight-token block with one anchor.
