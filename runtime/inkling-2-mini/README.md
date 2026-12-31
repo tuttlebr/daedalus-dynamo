@@ -50,11 +50,11 @@ The standalone SGLang reference measured 11.67 s and 11.76 s p95 time to first t
 
 ## Two L40S GPUs with vLLM
 
-The [L40S recipe](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml) creates the release `mx-inkling-2-mini-l40s-tp2`. One amd64 worker requests both GPUs and runs TP2, PP1 and DP1. The CPU frontend and worker use the same image. ModelExpress downloads the pinned Inkling revision into a release-specific RWX cache, and both roles can read that snapshot.
+The [L40S recipe](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml) creates the release `mx-inkling-2-mini-l40s-tp2`. One amd64 worker requests both GPUs and runs TP2, PP1 and DP1. The CPU frontend uses a derivative of the worker image. ModelExpress downloads the pinned Inkling revision into a release-specific RWX cache, and both roles can read that snapshot.
 
 The image derives from the measured SM89 vLLM build with shared-loop attention. The Dynamo worker serves 524,288 combined prompt and output tokens, with four sequence slots, 8,192-token prefill chunks, 90% GPU memory utilization and the checkpoint's default BF16 KV cache. The CPU chat processor uses Inkling's tokenizer, template, reasoning parser and tool parser. The standalone worker measured 4.135 s p95 time to first token at two AgentX sessions with the earlier 262,144-token window. See `Inkling-2-Mini/kernels/l40s/RESULTS.md` in the `kernel-optimization` checkout.
 
-Check the recipe and build its image from the repository root.
+Check the recipe and build the worker image from the repository root.
 
 ```bash
 profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
@@ -69,6 +69,57 @@ and streaming against a simulated worker. In the deployed TP2 configuration,
 the frontend advertised 524,288 tokens. It retrieved the requested value from
 524,287 uncached input tokens in one output token in 84.6 seconds. Streaming
 chat also worked through Switchyard from a non-node LAN client.
+
+### Per-request progress on L40S
+
+While the model reasons privately, the vLLM chat processor can emit only
+`llm_metrics` annotations. The [frontend patch](generation-progress.patch)
+reads those counts and the metrics on visible chunks before the Responses
+converter discards them. Switchyard opts in on streaming `/v1/responses`
+requests with one `x-daedalus-progress: 1` header. After the normal opening
+events, it can receive an extra SSE data frame such as
+`{"type":"daedalus.generation","output_tokens":17}`.
+
+The count belongs to this request. The first advance is immediate. Later
+advances emit at most once per second. Idle streams, repeated counts and
+usage summaries produce no signal. Queueing and prefill still rely on the
+caller's timeout before the first token. The frame carries no reasoning, token
+IDs or content and leaves the Responses sequence numbers unchanged.
+Requests without the header keep the standard stream.
+
+The [build script](build-frontend-wheel.sh) pins the
+[Dynamo source](https://github.com/ai-dynamo/dynamo/tree/edd7641500a60c63cc34859f594cae8a9773b1f3)
+for the worker's nightly. On Ubuntu 24.04 amd64 use Rust 1.96.1 via rustup,
+uv, build-essential, cmake, pkg-config, libclang-18-dev (including the
+Clang 18 headers), libssl-dev and protobuf-compiler. The script uses Python
+3.14.3, maturin 1.17.3, patchelf 0.19.3.0 and protoc-wheel-0 30.2 in a
+temporary virtual environment.
+Run `bash runtime/inkling-2-mini/build-frontend-wheel.sh --test` for the
+patch and counter tests alone. For a rebuild use a fresh frontend tag.
+
+```bash
+runtime=runtime/inkling-2-mini
+wheels=$(mktemp -d)
+bash "$runtime/build-frontend-wheel.sh" "$wheels"
+image=daedalus.ddns.me:5050/btuttle/daedalus-dynamo-inkling-vllm:frontend-$(date -u +%Y%m%d%H%M%S)
+docker buildx build --load --network none --platform linux/amd64 \
+  --build-context wheel="$wheels" \
+  --build-arg WHEEL_SHA256="$(sha256sum "$wheels"/*.whl | cut -d' ' -f1)" \
+  -t "$image" -f "$runtime/frontend.Dockerfile" "$runtime"
+docker run --rm --pull=never --network none --entrypoint python3 \
+  -v "$PWD/$runtime/test_generation_progress.py:/test.py:ro" "$image" -B /test.py
+```
+
+The frontend Dockerfile replaces only the native extension. The Python packages
+retain their nightly versions. The native module reports its Cargo version
+`1.8.0`. The image labels identify the source revision and wheel digest.
+The test runs concurrent synthetic Responses streams without a worker.
+After publishing and verifying the signed image, pin the registry digest in
+`frontend.image` and run `make check-recipe "$profile"` with the L40S profile.
+Keep `model.image` unchanged for a frontend-only rollout. Check the frontend's
+`/metrics` endpoint for zero `dynamo_frontend_active_requests` across both
+model IDs before replacing it. To revert, restore the previous frontend
+digest or remove the override to use the stock worker image.
 
 ### Codex adapter on L40S
 

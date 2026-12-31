@@ -1,0 +1,194 @@
+diff --git a/lib/llm/src/http/service.rs b/lib/llm/src/http/service.rs
+--- a/lib/llm/src/http/service.rs
++++ b/lib/llm/src/http/service.rs
+@@ -21,6 +21,7 @@
+ mod anthropic;
+ mod batch_proxy;
+ mod decision_lifecycle;
++mod generation_progress;
+ mod image_edits;
+ pub mod metadata;
+ mod openai;
+diff --git a/lib/llm/src/http/service/metrics.rs b/lib/llm/src/http/service/metrics.rs
+--- a/lib/llm/src/http/service/metrics.rs
++++ b/lib/llm/src/http/service/metrics.rs
+@@ -336,15 +336,28 @@
+     response_collector: &mut ResponseMetricCollector,
+     http_queue_guard: &mut Option<HttpQueueGuard>,
+ ) {
++    let _ = observe_chat_chunk(annotated, response_collector, http_queue_guard);
++}
++
++/// Preserve the existing metrics path and expose only live generation counts.
++pub(super) fn observe_chat_chunk(
++    annotated: &crate::types::Annotated<NvCreateChatCompletionStreamResponse>,
++    response_collector: &mut ResponseMetricCollector,
++    http_queue_guard: &mut Option<HttpQueueGuard>,
++) -> Option<(usize, usize)> {
+     if let Some(metrics) = annotated
+         .data
+         .as_ref()
+         .and_then(|data| data.llm_metrics.as_ref())
+     {
+         observe_llm_metrics(metrics, response_collector, http_queue_guard);
+-    } else {
+-        process_response_and_observe_metrics(annotated, response_collector, http_queue_guard);
+-    }
++        return Some((metrics.output_tokens, metrics.chunk_tokens));
++    }
++    let metrics = LLMMetricAnnotation::from_annotation(annotated).ok()??;
++    observe_llm_metrics(&metrics, response_collector, http_queue_guard);
++    // A final payload_usage annotation is accounting, not new generation.
++    (annotated.event.as_deref() == Some(ANNOTATION_LLM_METRICS))
++        .then_some((metrics.output_tokens, metrics.chunk_tokens))
+ }
+
+ /// Event converter wrapper for streaming responses
+diff --git a/lib/llm/src/http/service/openai.rs b/lib/llm/src/http/service/openai.rs
+--- a/lib/llm/src/http/service/openai.rs
++++ b/lib/llm/src/http/service/openai.rs
+@@ -4997,15 +4997,22 @@
+     )
+     .await;
+
+-    let response =
+-        tokio::spawn(responses(state, template, request, stream_handle).in_current_span())
+-            .await
+-            .map_err(|e| {
+-                ErrorMessage::internal_server_error_with_details(
+-                    "Failed to await responses task",
+-                    format!("{e:?}"),
+-                )
+-            })?;
++    let progress = super::generation_progress::GenerationProgress::requested(
++        headers
++            .get_all("x-daedalus-progress")
++            .iter()
++            .map(|value| value.as_bytes()),
++    );
++    let response = tokio::spawn(
++        responses(state, template, request, stream_handle, progress).in_current_span(),
++    )
++    .await
++    .map_err(|e| {
++        ErrorMessage::internal_server_error_with_details(
++            "Failed to await responses task",
++            format!("{e:?}"),
++        )
++    })?;
+
+     // if we got here, then we will return a response and the potentially long running task has completed successfully
+     // without need to be cancelled.
+@@ -5022,6 +5029,7 @@
+     template: Option<RequestTemplate>,
+     mut request: Context<NvCreateResponse>,
+     stream_handle: ConnectionHandle,
++    mut progress: Option<super::generation_progress::GenerationProgress>,
+ ) -> Result<Response, ErrorResponse> {
+     // return a 503 if the service is not ready
+     check_ready(&state)?;
+@@ -5319,7 +5327,7 @@
+             let mut backend_error = None;
+
+             while let Some(annotated_chunk) = engine_stream.next().await {
+-                process_chat_response_and_observe_metrics(
++                let generated = super::metrics::observe_chat_chunk(
+                     &annotated_chunk,
+                     &mut response_collector,
+                     &mut http_queue_guard,
+@@ -5345,6 +5353,15 @@
+                         });
+                     }
+                     continue;
++                }
++
++                // Private reasoning can produce only metric annotations. Leave
++                // native sequence numbers and response reconstruction untouched.
++                if backend_error.is_none()
++                    && let (Some(counter), Some((total, chunk))) = (&mut progress, generated)
++                    && let Some(payload) = counter.advance(total, chunk, std::time::Instant::now())
++                {
++                    yield Ok(Event::default().data(payload));
+                 }
+
+                 let Some(stream_resp) = annotated_chunk.data else {
+diff --git a/lib/llm/src/http/service/generation_progress.rs b/lib/llm/src/http/service/generation_progress.rs
+new file mode 100644
+--- /dev/null
++++ b/lib/llm/src/http/service/generation_progress.rs
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: Apache-2.0
++
++//! Private progress for a single streaming Responses request. No background timer.
++use std::time::{Duration, Instant};
++
++#[derive(Default)]
++pub(crate) struct GenerationProgress {
++    highest: u32,
++    emitted: Option<Instant>,
++}
++
++impl GenerationProgress {
++    pub(crate) fn requested<'a>(values: impl Iterator<Item = &'a [u8]>) -> Option<Self> {
++        values.eq([b"1".as_slice()]).then(Self::default)
++    }
++
++    pub(crate) fn advance(&mut self, total: usize, chunk: usize, now: Instant) -> Option<String> {
++        if chunk == 0 || chunk > total {
++            return None;
++        }
++        let total = u32::try_from(total).ok()?;
++        if total <= self.highest {
++            return None;
++        }
++        // A duplicate of a throttled observation cannot count as a fresh token.
++        self.highest = total;
++        if self
++            .emitted
++            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(1))
++        {
++            return None;
++        }
++        self.emitted = Some(now);
++        Some(format!(
++            r#"{{"type":"daedalus.generation","output_tokens":{total}}}"#
++        ))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn opt_in_must_be_explicit_and_unique() {
++        let request =
++            |values: &[&str]| GenerationProgress::requested(values.iter().map(|v| v.as_bytes()));
++        assert!(request(&["1"]).is_some());
++        for values in [&[][..], &["0"], &["yes"], &["1", "1"], &["1, 1"]] {
++            assert!(request(values).is_none());
++        }
++    }
++
++    #[test]
++    fn advances_only_on_new_generation_in_this_request() {
++        let mut a = GenerationProgress::default();
++        let mut b = GenerationProgress::default();
++        let start = Instant::now();
++        let later = start + Duration::from_secs(1);
++        assert_eq!(a.advance(0, 0, start), None);
++        assert_eq!(a.advance(10, 0, start), None);
++        assert_eq!(a.advance(1, 2, start), None);
++        assert_eq!(a.advance(usize::MAX, 1, start), None);
++        let first = r#"{"type":"daedalus.generation","output_tokens":1}"#;
++        assert_eq!(a.advance(1, 1, start).as_deref(), Some(first));
++        assert_eq!(a.advance(44, 43, start), None);
++        assert_eq!(a.advance(44, 43, later), None);
++        assert_eq!(a.advance(42, 1, later), None);
++        assert_eq!(b.advance(1, 1, later).as_deref(), Some(first));
++        assert_eq!(
++            a.advance(45, 1, later).as_deref(),
++            Some(r#"{"type":"daedalus.generation","output_tokens":45}"#)
++        );
++    }
++}

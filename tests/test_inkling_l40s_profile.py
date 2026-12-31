@@ -114,7 +114,10 @@ class InklingL40STests(unittest.TestCase):
         pod = services["Frontend"]["extraPodSpec"]
         self.assertEqual(pod["nodeSelector"]["kubernetes.io/arch"], "amd64")
         frontend = pod["mainContainer"]
-        self.assertEqual(frontend["image"], services["VllmWorker"]["extraPodSpec"]["mainContainer"]["image"])
+        worker = services["VllmWorker"]["extraPodSpec"]["mainContainer"]
+        self.assertEqual(worker["image"], cfg["model"]["image"])
+        self.assertEqual(frontend["image"], cfg["frontend"]["image"])
+        self.assertNotEqual(frontend["image"], worker["image"])
         self.assertNotIn("gpu", frontend["resources"]["limits"])
         self.assertIn({"name": "CUDA_VISIBLE_DEVICES", "value": ""}, frontend["env"])
         argv = shlex.split(frontend["args"][0].split("exec python3 -m dynamo.frontend", 1)[1].replace("\\\n", " "))

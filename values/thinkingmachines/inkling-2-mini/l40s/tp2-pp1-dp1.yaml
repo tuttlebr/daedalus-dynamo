@@ -26,6 +26,7 @@ model:
 modelexpress:
   nodeSelector: {kubernetes.io/arch: amd64}
 frontend:
+  image: daedalus.ddns.me:5050/btuttle/daedalus-dynamo-inkling-vllm@sha256:27ed0f7790f27e53773eacad9efae4d65890844c149fec82b6c4bb02a85f5cb0
   nodeSelector: {kubernetes.io/arch: amd64}
   extraArgs: [--dyn-chat-processor, vllm, --enable-auto-tool-choice, --tool-call-parser, inkling, --reasoning-parser, inkling]
   extraEnv:
