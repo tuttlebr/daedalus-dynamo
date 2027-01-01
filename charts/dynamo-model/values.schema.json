@@ -176,6 +176,17 @@
           "type": "string",
           "pattern": "^[1-9][0-9]{4,}$"
         },
+        "inklingGguf": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "revision", "file", "sha256"],
+          "properties": {
+            "repository": { "const": "OBLITERATUS/Inkling-2-Mini-OBLITERATED" },
+            "revision": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+            "file": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*[.]gguf$" },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          }
+        },
         "loraAdapter": {
           "type": "object",
           "additionalProperties": false,

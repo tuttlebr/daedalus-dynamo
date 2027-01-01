@@ -13,15 +13,15 @@ from pathlib import Path
 
 import yaml
 
-from test_inkling_l40s_profile import PROFILE
-from test_inkling_sglang_profile import ROOT, values_path
+from test_inkling_l40s_profile import lora_fixture
+from test_inkling_sglang_profile import ROOT
 
 
 def render(*overrides):
-    cmd = ["helm", "template", "inkling", "charts/dynamo-model", "-f", values_path(PROFILE)]
+    cmd = ["helm", "template", "inkling", "charts/dynamo-model", "-f", "-"]
     for setting in overrides:
         cmd.extend(["--set", setting])
-    return subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)
+    return subprocess.run(cmd, cwd=ROOT, input=yaml.safe_dump(lora_fixture()), text=True, capture_output=True)
 
 
 def lookup(config, slices, tokens, k, n):

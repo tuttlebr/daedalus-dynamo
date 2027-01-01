@@ -1,4 +1,4 @@
-{{- if .Values.worker.inklingKernelProfile }}
+{{- if or .Values.worker.inklingKernelProfile .Values.worker.inklingGguf }}
 {{- $worker := .Values.worker }}
 {{- if or (ne .Values.model.id "thinkingmachines/Inkling-2-Mini")
           (ne .Values.model.deploymentMode "direct")
@@ -7,6 +7,12 @@
           (ne (int $worker.gpu) 2)
           (ne (int (index $worker.vllmOptions "tensor-parallel-size")) 2) }}
 {{- fail "worker.inklingKernelProfile requires direct Inkling-2-Mini vLLM on two L40S GPUs with TP2" }}
+{{- end }}
+{{- end }}
+{{- if .Values.worker.inklingGguf }}
+{{- if or .Values.worker.loraAdapter (not .Values.worker.useModelCacheSnapshot)
+          (ne .Values.modelexpress.modelRevision "7a67ae2314b44ef05c87fd1d4d311c58aaeb18f6") }}
+{{- fail "worker.inklingGguf requires the pinned Inkling support snapshot and no LoRA" }}
 {{- end }}
 {{- end }}
 {{- if eq .Values.model.deploymentMode "direct" }}
@@ -758,6 +764,9 @@ spec:
               {{- fail "worker.useModelCacheSnapshot requires ModelExpress with a revision, runtimeConfigMap and waitForCacheReady" }}
               {{- end }}
               model_path="$MODEL_CACHE_PATH/models--${MODEL_NAME//\//--}/snapshots/$MODEL_REVISION"
+              {{- end }}
+              {{- if .Values.worker.inklingGguf }}
+              {{- include "dynamo-model.inklingGguf" . | nindent 14 }}
               {{- end }}
               exec python3 -m dynamo.vllm \
                 --model "{{ if .Values.worker.useModelCacheSnapshot }}${model_path}{{ else }}${MODEL_NAME}{{ end }}" \

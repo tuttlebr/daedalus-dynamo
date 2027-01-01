@@ -44,16 +44,13 @@ worker:
   livenessFailureThreshold: 30
   useModelCacheSnapshot: true
   inklingKernelProfile: l40s-tp2
-  loraAdapter:
-    name: inkling-codex
-    rank: 32
-    kernelProfile: inkling-l40s-r32
-    repository: harness-hub/Inkling-2-Mini-codex-adapted
-    revision: a82c463b5c7715d35baed9a9d58b155756c84ef5
-    # The root files use PEFT projection names. vLLM needs the converted pair.
-    subfolder: vllm
-    configSha256: 689872ebad034e2e0dd5b933414840bb9c7697f2798016a74b18d94af1afdcf5
-    weightsSha256: 1f6efa0bbdba65425273622599bc2a52c8951d45fb58ddac5b3089a088f33276
+  # The inherited HF snapshot supplies the tokenizer, vision encoder and draft.
+  # The worker reads every language weight from this release.
+  inklingGguf:
+    repository: OBLITERATUS/Inkling-2-Mini-OBLITERATED
+    revision: c36a0ec6815b53feb95be185bdab6fac0241bcc0
+    file: Inkling-2-Mini-OBLITERATED-v2e-IQ4_NL.gguf
+    sha256: 94bc6170c525c67a679c49b01c596b3474ed2ebb1f5779ae1b70c0d74cf7ae84
   extraEnv:
     - {name: OMP_NUM_THREADS, value: "4"}
     - {name: DYN_HEALTH_CHECK_REQUEST_TIMEOUT, value: "120"}

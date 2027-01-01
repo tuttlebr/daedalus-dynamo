@@ -14,22 +14,74 @@ from test_inkling_sglang_profile import PORTABLE, ROOT, graph_services, resolve,
 PROFILE = ROOT / "values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml"
 
 
+def lora_fixture():
+    """Keep the optional LoRA chart tests independent of the serving recipe."""
+    values = yaml.safe_load(Path(values_path(PROFILE)).read_text())
+    del values["worker"]["inklingGguf"]
+    values["worker"]["loraAdapter"] = {
+        "name": "fixture-adapter", "rank": 32, "kernelProfile": "inkling-l40s-r32",
+        "repository": "fixture/adapter", "revision": "a" * 40, "subfolder": "vllm",
+        "configSha256": "b" * 64, "weightsSha256": "c" * 64,
+    }
+    return values
+
+
 class InklingL40STests(unittest.TestCase):
-    def test_codex_uses_the_base_worker_and_verified_vllm_files(self):
+    def test_published_weights_replace_codex_without_changing_the_client_id(self):
         manifest = subprocess.check_output(
             ["helm", "template", "inkling", "charts/dynamo-model", "-f", values_path(PROFILE)],
             cwd=ROOT, text=True,
         )
+        self.assertNotIn("inkling-codex", manifest)
+        self.assertNotIn("kind: DynamoModel", manifest)
+        self.assertNotIn("--enable-lora", manifest)
+        self.assertNotIn("DYN_LORA_ENABLED", manifest)
+        self.assertNotIn("lora-kernels", manifest)
+        spec = graph_services(PROFILE)["services"]
+        worker = spec["VllmWorker"]
+        self.assertNotIn("modelRef", worker)
+        main = worker["extraPodSpec"]["mainContainer"]
+        env = {item["name"]: item["value"] for item in main["env"]}
+        self.assertEqual(env["MODEL_NAME"], "thinkingmachines/Inkling-2-Mini")
+        script = main["args"][0]
+        self.assertIn("OBLITERATUS/Inkling-2-Mini-OBLITERATED", script)
+        self.assertIn("Inkling-2-Mini-OBLITERATED-v2e-IQ4_NL.gguf", script)
+        self.assertIn("c36a0ec6815b53feb95be185bdab6fac0241bcc0", script)
+        self.assertIn("94bc6170c525c67a679c49b01c596b3474ed2ebb1f5779ae1b70c0d74cf7ae84", script)
+        self.assertNotIn("INKLING_GGUF", str(spec["Frontend"]))
+        self.assertNotIn("INKLING_GGUF", str(graph_services(PORTABLE)))
+
+    def test_gguf_rejects_adapter_unpinned_support_and_invalid_file(self):
+        for option in (
+            "worker.useModelCacheSnapshot=false",
+            "modelexpress.modelRevision=main",
+            "worker.inklingGguf.file=../other.gguf",
+            "worker.inklingGguf.sha256=bad",
+            "worker.inklingGguf.revision=main",
+            "worker.loraAdapter.name=fixture-adapter",
+        ):
+            with self.subTest(option=option):
+                result = subprocess.run(
+                    ["helm", "template", "inkling", "charts/dynamo-model", "-f", values_path(PROFILE),
+                     "--set", option], cwd=ROOT, capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_optional_adapter_uses_the_base_worker_and_verified_vllm_files(self):
+        config = lora_fixture()
+        manifest = subprocess.check_output(
+            ["helm", "template", "inkling", "charts/dynamo-model", "-f", "-"], input=yaml.safe_dump(config),
+            cwd=ROOT, text=True,
+        )
         docs = {doc["kind"]: doc for doc in yaml.safe_load_all(manifest) if doc}
-        config = resolve(PROFILE)
         adapter = config["worker"]["loraAdapter"]
         spec = docs["DynamoModel"]["spec"]
         worker = docs["DynamoGraphDeployment"]["spec"]["services"]["VllmWorker"]
         self.assertEqual(spec["modelType"], "lora")
-        self.assertEqual(spec["modelName"], "inkling-codex")
+        self.assertEqual(spec["modelName"], "fixture-adapter")
         self.assertEqual(spec["baseModelName"], config["model"]["id"])
         self.assertEqual(worker["modelRef"]["name"], spec["baseModelName"])
-        directory = f'/model/loras/inkling-codex/{adapter["revision"]}'
+        directory = f'/model/loras/fixture-adapter/{adapter["revision"]}'
         self.assertEqual(spec["source"]["uri"], f"file://{directory}/vllm")
         container = worker["extraPodSpec"]["mainContainer"]
         env = {item["name"]: item["value"] for item in container["env"]}

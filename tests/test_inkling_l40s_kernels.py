@@ -19,7 +19,7 @@ from test_inkling_sglang_profile import ROOT, values_path
 def render(*settings, base_only=False):
     values = yaml.safe_load(Path(values_path(PROFILE)).read_text())
     if base_only:
-        del values["worker"]["loraAdapter"]
+        del values["worker"]["inklingGguf"]
     cmd = ["helm", "template", "inkling", "charts/dynamo-model", "-f", "-"]
     for setting in settings:
         cmd.extend(["--set", setting])
@@ -43,7 +43,7 @@ def worker_shell(graph):
 
 def installer():
     shell = worker_shell(services())
-    return shell[shell.index("install_inkling_kernels()"):shell.index("install_inkling_lora()")]
+    return shell[shell.index("install_inkling_kernels()"):shell.index("model_path=")]
 
 
 def install(script, root):
@@ -61,14 +61,14 @@ class InklingKernelProfileTests(unittest.TestCase):
         self.assertNotIn("install_inkling_kernels", str(enabled["Frontend"]))
         self.assertIn("install_inkling_kernels", worker_shell(enabled))
         self.assertNotIn("install_inkling_kernels", worker_shell(disabled))
-        self.assertIn("install_inkling_lora", worker_shell(disabled))
+        self.assertIn("install_inkling_gguf", worker_shell(disabled))
         base = worker_shell(services(base_only=True))
         self.assertIn("install_inkling_kernels", base)
-        self.assertNotIn("install_inkling_lora", base)
+        self.assertNotIn("install_inkling_gguf", base)
         for script in (base, worker_shell(enabled), worker_shell(disabled)):
             subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
-    def test_requires_matching_hardware_and_model_even_without_lora(self):
+    def test_requires_matching_hardware_and_model_even_without_gguf(self):
         for setting in (
             "model.id=other/checkpoint",
             "model.backendFramework=sglang",

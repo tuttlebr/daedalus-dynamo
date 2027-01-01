@@ -3,10 +3,20 @@
 Use these dated findings to recognize an already reviewed input. Replace a finding
 when a new source revision, reproduced failure, or qualification result changes it.
 
+## Inkling L40S TP2 GGUF on 2027-01-01
+
+The [L40S recipe](../../../runtime/inkling-2-mini/README.md#gguf-text-weights-on-l40s)
+keeps the original serving name and processor snapshot. Match the worker's
+GGUF checksum and both ranks' tensor inventory to the selected text weights.
+The LoRA measurements below apply to the previous recipe. Check the current
+draft, image input and tool continuation separately. Before replacing the
+worker, compare the loaded driver, host libraries and CDI mount sources.
+An already running worker can serve while new GPU containers fail to start.
+
 ## Inkling L40S TP2 LoRA on 2026-12-13
 
-Keep the [kernel profile](../../../runtime/inkling-2-mini/README.md#l40s-lora-kernels)
-specific to this rank-32 recipe. The installed SM89 attention code calls
+The [kernel profile](../../../runtime/inkling-2-mini/README.md#l40s-lora-kernels)
+applied to the rank-32 recipe. The installed SM89 attention code calls
 vLLM's LoRA helper after its own base projection. Changing the generic
 linear wrapper misses those calls. Launch settings alone reduced Codex time
 per token by 4.4% in the main sample and 3.6% on fresh prompts. Adding direct

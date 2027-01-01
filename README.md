@@ -71,11 +71,12 @@ model, hardware, and parallelism-specific settings when regenerating recipes.
 
 ## Select and deploy
 
-The home cluster serves Inkling-2-Mini and its `inkling-codex` adapter with the
-[two-L40S recipe](values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml).
-The [Inkling guide](runtime/inkling-2-mini/README.md) covers the separate
-GB10 configuration. Wait for both model IDs in `/v1/models` before switching
-clients to the L40S frontend.
+The [two-L40S recipe](values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml)
+serves [OBLITERATUS/Inkling-2-Mini-OBLITERATED](https://huggingface.co/OBLITERATUS/Inkling-2-Mini-OBLITERATED)
+under the existing ID `thinkingmachines/Inkling-2-Mini`. Check that ID in
+the frontend and gateway catalogs before sending requests. The [Inkling
+guide](runtime/inkling-2-mini/README.md) explains the GGUF loader and the
+separate GB10 configuration.
 
 The alternative Muse overlay is
 [`values/production/muse-glimmer.yaml`](values/production/muse-glimmer.yaml).

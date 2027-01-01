@@ -1,0 +1,23 @@
+--- a/model.py
++++ b/model.py
+@@ -755,4 +755,7 @@
+     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
++        from .inkling_gguf import gguf_weights
++
++        weights = gguf_weights()
+         params = dict(self.named_parameters())
+         num_layers = self.text_config.num_hidden_layers
+         # Truncated models (e.g. fewer layers via hf_overrides) skip the rest.
+--- a/moe.py
++++ b/moe.py
+@@ -332,7 +332,9 @@
+         super().__init__()
+         assert config.n_shared_experts == 0
+         self.gate = Inkling2Gate(config)
+-        self.experts = Inkling2Experts(config, quant_format)
++        from .inkling_gguf_moe import GGUFExperts
++
++        self.experts = GGUFExperts(config, visit_ids[0])
+         self.routing_captures = nn.ModuleList(
+             Inkling2RoutingCapture(visit) for visit in visit_ids
+         )

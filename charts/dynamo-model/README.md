@@ -37,18 +37,24 @@ shell argv fragments, including the served-model environment variable. Set
 `worker.useModelCacheSnapshot` to load vLLM from the exact local snapshot after
 the ModelExpress runtime signals that the pinned revision is ready.
 
-For direct vLLM deployments, `worker.loraAdapter` adds a second model ID on
+On the Inkling L40S recipe, `worker.inklingGguf` selects the pinned text
+checkpoint. The worker checks its digest and loads the GGUF using the
+[Inkling loader](../../runtime/inkling-2-mini/README.md#gguf-text-weights-on-l40s).
+`model.id` remains the client ID and the source of the supporting files.
+The GGUF loader requires the pinned support snapshot and excludes LoRA.
+
+For other direct vLLM deployments, `worker.loraAdapter` adds a second model ID on
 the same worker. The chart sets the worker's `modelRef` to the base ID,
 enables LoRA at the configured rank and creates a `DynamoModel`. Its
 `file://` source points to the selected subfolder on the model cache volume.
 The worker image needs `hf` and `sha256sum`. Startup checks both files and
 uses the pinned Hub revision if either digest fails. A failed download or a
-second digest mismatch stops startup. See the [Inkling example](../../runtime/inkling-2-mini/README.md#codex-adapter-on-l40s)
-for gateway registration and rollback.
+second digest mismatch stops startup. Manage the adapter’s gateway route
+separately from the base route.
 
 The optional `worker.inklingKernelProfile` selects
 [L40S TP2 attention and expert kernels](../../runtime/inkling-2-mini/README.md#l40s-attention-and-experts)
-for both Inkling IDs. The worker checks the pinned vLLM sources and the
+for compatible Inkling weights. The worker checks the pinned vLLM sources and the
 patched files before installing them in its writable layer. A different
 build keeps its bundled kernels. Leave the field unset to disable this profile.
 

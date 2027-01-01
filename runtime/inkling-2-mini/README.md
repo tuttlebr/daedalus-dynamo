@@ -50,9 +50,9 @@ The standalone SGLang reference measured 11.67 s and 11.76 s p95 time to first t
 
 ## Two L40S GPUs with vLLM
 
-The [L40S recipe](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml) creates the release `mx-inkling-2-mini-l40s-tp2`. One amd64 worker requests both GPUs and runs TP2, PP1 and DP1. The CPU frontend uses a derivative of the worker image. ModelExpress downloads the pinned Inkling revision into a release-specific RWX cache, and both roles can read that snapshot.
+The [L40S recipe](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml) creates the release `mx-inkling-2-mini-l40s-tp2`. One amd64 worker requests both GPUs and runs TP2, PP1 and DP1. The CPU frontend uses a derivative of the worker image. ModelExpress downloads the pinned Inkling support files into a release-specific RWX cache. The worker fetches the [GGUF text weights](#gguf-text-weights-on-l40s) into a separate directory on the same volume.
 
-The image derives from the measured SM89 vLLM build with shared-loop attention. The Dynamo worker serves 524,288 combined prompt and output tokens, with four sequence slots, 8,192-token prefill chunks, 90% GPU memory utilization and the checkpoint's default BF16 KV cache. The CPU chat processor uses Inkling's tokenizer, template, reasoning parser and tool parser. The standalone worker measured 4.135 s p95 time to first token at two AgentX sessions with the earlier 262,144-token window. See `Inkling-2-Mini/kernels/l40s/RESULTS.md` in the `kernel-optimization` checkout.
+The image derives from the measured SM89 vLLM build with shared-loop attention. The Dynamo worker serves 524,288 combined prompt and output tokens, with four sequence slots, 8,192-token prefill chunks, 90% GPU memory utilization and the checkpoint's default BF16 KV cache. The CPU chat processor uses Inkling's tokenizer, template, reasoning parser and tool parser. With the original checkpoint, the standalone worker measured 4.135 s p95 time to first token at two AgentX sessions with the earlier 262,144-token window. See `Inkling-2-Mini/kernels/l40s/RESULTS.md` in the `kernel-optimization` checkout.
 
 Check the recipe and build the worker image from the repository root.
 
@@ -64,7 +64,7 @@ make build "$profile"
 
 The build installs the pinned amd64 Dynamo adapter and runtime `1.8.0.dev20261125`. It adapts the frontend output processor to the pinned vLLM API and defers imports used by Dynamo's optional benchmark scheduler. Image requests use text-prefix routing because this Dynamo runtime expects an unprefixed image digest and vLLM 0.34 supplies tagged media cache keys. Publish this image to the configured registry before deploying the release.
 
-The image's frontend tests covered text, image input, automatic tool definitions
+Tests with the original checkpoint covered text, image input, automatic tool definitions
 and streaming against a simulated worker. In the deployed TP2 configuration,
 the frontend advertised 524,288 tokens. It retrieved the requested value from
 524,287 uncached input tokens in one output token in 84.6 seconds. Streaming
@@ -117,63 +117,88 @@ The test runs concurrent synthetic Responses streams without a worker.
 After publishing and verifying the signed image, pin the registry digest in
 `frontend.image` and run `make check-recipe "$profile"` with the L40S profile.
 Keep `model.image` unchanged for a frontend-only rollout. Check the frontend's
-`/metrics` endpoint for zero `dynamo_frontend_active_requests` across both
-model IDs before replacing it. To revert, restore the previous frontend
+`/metrics` endpoint for zero `dynamo_frontend_active_requests` before
+replacing it. To revert, restore the previous frontend
 digest or remove the override to use the stock worker image.
+
+### GGUF text weights on L40S
+
+Clients send `thinkingmachines/Inkling-2-Mini` to the inference Gateway or
+the Dynamo frontend. Switchyard’s local client uses that same ID. The
+[recipe](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml)
+selects two independently pinned sources.
+
+- `worker.inklingGguf` selects the [OBLITERATUS IQ4_NL file](https://huggingface.co/OBLITERATUS/Inkling-2-Mini-OBLITERATED/tree/c36a0ec6815b53feb95be185bdab6fac0241bcc0).
+  The worker verifies the SHA-256 on every start. It downloads only that
+  file on a cache miss. It runs no code from the model repository.
+- `model.id` and `modelexpress.modelRevision` identify the original [Inkling
+  snapshot](https://huggingface.co/thinkingmachines/Inkling-2-Mini/tree/7a67ae2314b44ef05c87fd1d4d311c58aaeb18f6).
+  It provides the tokenizer, template, processor, vision encoder, model
+  configuration and DSpark draft. The worker reads the original text tensor
+  headers to check shapes and types.
+
+The [loader](../../charts/dynamo-model/files/inkling_gguf.py) maps all 704
+GGUF tensors into the looped model. It restores the query order across
+passes, flips static convolution filters and interleaves gate and up rows.
+The [expert projections](../../charts/dynamo-model/files/inkling_gguf_moe.py)
+expand the IQ4_NL codes and the first six layers’ Q5_1 down projections.
+They retain the FP16 scales and minima, reconstruct BF16 weights in blocks
+of 32 columns and accumulate products in FP32. The installed vLLM build
+handles routing, activation, combining experts and tensor parallelism.
+
+The [startup script](../../charts/dynamo-model/templates/_inkling-gguf.tpl)
+checks the vLLM sources and patched result in the worker container. A wrong
+digest, missing support file, incompatible image or unmapped tensor stops
+startup. To qualify a new release, compare the tokenizer and model dimensions,
+check the projections on both ranks against GGUF decoding, then verify image
+input, a streamed tool call and its continuation through the frontend.
+Confirm the advertised 524,288-token limit and test the gateway and Switchyard
+from a non-node LAN client. The application uses the same public ID for
+different weights, so verify the file digest and worker loading event too.
+
+To check how the installed loader reconstructs the experts, run the
+[CPU comparison](verify_gguf.py) from the Dynamo repository root. Set
+`context` and `worker` to the selected cluster context and worker pod.
+Set `checkpoint` to the verified GGUF file path inside the worker. The
+comparison samples one expert per shard in every layer and checks gate,
+up and down weights against the GGUF decoder before matrix multiplication.
+
+```bash
+kubectl --context "$context" -n daedalus-dynamo exec -i "$worker" -c main -- \
+  python3 -B - "$checkpoint" < runtime/inkling-2-mini/verify_gguf.py
+```
+
+For startup timing use the outer `Model loading took` event on each rank.
+The stock loader starts its internal timer when it iterates the original
+checkpoint. The GGUF loader bypasses that iterator, so the inner
+`Loading weights took` value can include elapsed host uptime.
+
+Before an upgrade, save the Helm revision, current values, routes and catalog.
+Compare the host and container GPU driver versions. Check the host paths
+listed in the CDI specification, including the NVIDIA persistence socket
+when present. Confirm the worker has no active or waiting requests.
+One worker holds both GPUs. Its replacement
+can leave the frontend temporarily without a model. Wait for the exact ID
+in `/v1/models` before sending a request. To go back, roll back the model
+release to the saved revision, restore any withdrawn gateway route and
+refresh the catalog. Keep the shared cache and the base route in place.
 
 ### Codex adapter on L40S
 
-Use `thinkingmachines/Inkling-2-Mini` for the base model or `inkling-codex`
-for the [rank-32 Codex adapter](https://huggingface.co/harness-hub/Inkling-2-Mini-codex-adapted).
-Both IDs share the worker, GPU memory and sequence slots. Switchyard calls
-the Dynamo frontend directly. Check each target's `model` in the selected
-Switchyard profile before benchmarking. The `low`, `high` and `max` labels
-alone do not identify the base model or adapter.
-
-Gateway clients can select `inkling-codex` explicitly and stream the Responses
-API over HTTP with reasoning effort `high`.
-
-The recipe pins the adapter revision and hashes of both files in `vllm/`.
-The repository root uses different projection names. The worker verifies the
-files on its cache volume and downloads them only when needed. The
-[DynamoModel](../../charts/dynamo-model/templates/lora.yaml) controller
-loads the adapter from that directory when a worker joins. Keep the worker
-system port internal.
-
-The first LoRA rollout replaces the only worker. Save the Helm revision and
-allow for an interruption to both IDs. After the upgrade, check the
-`DynamoModel` ready endpoint count and confirm that the frontend lists both
-IDs in `/v1/models`. Send a streaming tool request and return its tool result
-using the same call ID before publishing the adapter.
-
-The recipe leaves existing routes alone during `make upgrade`. On a gateway
-that already serves the base model, publish the adapter under a separate route.
-Run from the Dynamo repository with the intended cluster context selected.
-
-```bash
-profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
-release=$(python3 scripts/model_values.py get "$profile" recipe.release)
-adapter=$(python3 scripts/model_values.py get "$profile" worker.loraAdapter.name)
-route="daedalus-dynamo-$release-codex"
-make gateway-route-apply "$profile" MODEL_ID="$adapter" MODEL_ROUTE_NAME="$route"
-make gateway-catalog-apply
-```
-
-Use a non-node LAN client to [check both model IDs](../../README.md#4-deploy-and-check-a-model)
-and run a base-model request through Switchyard. To withdraw just the adapter
-route, run `make gateway-unroute "$profile" MODEL_ROUTE_NAME="$route"` followed
-by `make gateway-catalog-apply`. Before removing the adapter from the worker,
-move any Switchyard classes and clients that still select it. Identify a
-known base-only release in Helm history. A recent revision may still contain
-the adapter. Restore the base-only release and remove `worker.loraAdapter`
-from the recipe before replay. Keep the model cache and the base route in place.
+The L40S recipe serves only `thinkingmachines/Inkling-2-Mini`. When migrating
+an earlier installation, check clients for explicit `inkling-codex` requests.
+Remove its separate HTTPRoute and refresh the catalog. Upgrade with the
+resolved recipe and fresh Helm values to remove the adapter resource and its
+kernel configuration. Check that the old ID is absent at both discovery
+endpoints. After validating generation and the rollback copy, remove only
+the retired adapter directory from the shared cache. The base route,
+release and Service names stay the same.
 
 ### Speculative decoding on L40S
 
-The model snapshot includes the three-layer DSpark draft in `mtp.safetensors`.
+The support snapshot includes the three-layer DSpark draft in `mtp.safetensors`.
 The draft proposes seven tokens from a single anchor. vLLM verifies the
-proposals against the selected model, including the Codex adapter when
-requested. A verification step can emit several tokens. To time an isolated
+proposals against the GGUF target. A verification step can emit several tokens. To time an isolated
 request, divide the worker's decode time by its output tokens after the
 first. The inter-token histogram counts steps.
 
@@ -184,12 +209,12 @@ many sliding-window blocks the scheduler must reserve during long prefills.
 All four sequence slots remain available. They share the KV pool.
 
 When changing this configuration, check cold and warm prompts separately.
-Verify correct natural stops on both IDs. Exercise four concurrent long
-histories and check their prefix hits and preemptions. Confirm that each ID
+Verify correct natural stops. Exercise four concurrent long
+histories and check their prefix hits and preemptions. Confirm that the target
 still accepts 524,287 input tokens and one output token. A draft with few
 accepted tokens can make generation slower.
 
-To keep the LoRA tuning and return to single-token decoding, remove
+To return to single-token decoding, remove
 `worker.vllmOptions.speculative-config` and
 `worker.vllmOptions.no-async-scheduling`, then set
 `worker.vllmOptions.max-num-batched-tokens` to `4096`. Preview this
@@ -219,7 +244,7 @@ entry and omit `compilation-config` if it is empty.
 The two L40S GPUs share the same [worker profile](../../values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml).
 Selecting `l40s-tp2` for `worker.inklingKernelProfile` applies the
 [kernel patch](../../charts/dynamo-model/files/inkling-l40s-tp2.patch) to
-the vLLM worker. Both model IDs use the following paths.
+the vLLM worker. The selected path depends on the weights.
 
 - Full attention can batch one to four requests with different-length
   continuations. For a prefill with at least one query of 22 or more
@@ -235,11 +260,12 @@ the vLLM worker. Both model IDs use the following paths.
   reads each tile once. The output stays in FP32 until the same split
   reduction. Sliding windows, draft attention and other layouts keep
   the bundled implementation.
-- With 8, 16, 24 or 32 input rows, each local expert uses one warp to
+- For the original NVFP4 and MXFP8 projections, each local expert uses
+  one warp at 8, 16, 24 or 32 input rows to
   collect its routed slots into eight-row blocks. This covers one to four
   requests verifying seven DSpark proposals each. Nonlocal slots receive
   no expert output. The original route weights and combine step still apply.
-- Humming chooses its NVFP4 projection tiles from the expected number
+- For the original weights, Humming chooses its NVFP4 tiles from the expected number
   of local slots, four per token on each rank. Both projections use two
   thread blocks per SM. Batches of 689–1,392 tokens use 32-row tiles.
   Larger batches through the recipe limit of 8,192 use 64-row tiles.
@@ -280,9 +306,8 @@ expert rows.
 INKLING_OPS_DIR=/path/to/ops python3 -m unittest discover -s tests -p test_inkling_l40s_kernels.py
 ```
 
-To preview the bundled attention and expert kernels with the current
-LoRA settings, run the following command. Removing the field from the
-recipe has the same effect on the next deployment.
+To preview the bundled attention kernels, run the following command.
+The GGUF projection code remains active.
 
 ```bash
 profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
@@ -291,7 +316,8 @@ make render "$profile" HELM_ARGS='--set worker.inklingKernelProfile=null'
 
 ### L40S LoRA kernels
 
-The L40S TP2 recipe selects `worker.loraAdapter.kernelProfile: inkling-l40s-r32`.
+The optional `worker.loraAdapter.kernelProfile: inkling-l40s-r32` applies
+to the original checkpoint with a rank-32 adapter. It is disabled for GGUF.
 The [Triton settings](../../charts/dynamo-model/files/inkling-l40s-r32.yaml)
 cover the rank-32 attention projections in this vLLM build. Through 127
 rows they divide the input into 256-column partitions, six for a width
@@ -322,21 +348,9 @@ After an image change, check for `Using Inkling BF16 LoRA accumulation` and
 both `Using tuned LoRA kernel configs` messages. Rerun the two-rank numerical
 and serving tests before updating either digest.
 
-To render the standard LoRA kernels with the adapter still enabled, run the
-following command from this checkout.
-
-```bash
-profile=values/thinkingmachines/inkling-2-mini/l40s/tp2-pp1-dp1.yaml
-make render "$profile" HELM_ARGS='--set worker.loraAdapter.kernelProfile=null'
-```
-
-This setting only changes LoRA execution. To restore single-token decoding
-with all bundled kernels, follow the single-token decoding instructions
-above and remove both `worker.loraAdapter.kernelProfile` and
-`worker.inklingKernelProfile`. Keep the adapter name, weights and
-rank in place. The upgrade replaces the only worker. Check both IDs on
-the frontend, then allow the inference Gateway's 30-second catalog refresh
-to report 524,288 tokens for each. Test a real continuation from each client.
+For an adapter-enabled recipe, omit `worker.loraAdapter.kernelProfile` to
+use the bundled kernels. Check the base and adapter IDs separately after
+a worker replacement.
 
 ## Measuring suffix reuse after context edits
 
