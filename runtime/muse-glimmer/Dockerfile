@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Preserve the audited Dynamo/vLLM pair on both frontend and GPU architectures.
-FROM nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1@sha256:5899e7bdd3528ab09a17ec87e2abe1949f8a0386a0a49f3b24dbd52d8211dc5d
+FROM nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0@sha256:1f14c8c30c9d67b1d34ffd9df2b56749280c3387614360c5a83105b56788f315
 USER root
 
 COPY patch_tool_handoff.py /opt/muse-glimmer/patch_tool_handoff.py
