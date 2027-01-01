@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Source images and engine versions: config/model-catalog/nvidia-spark.json.
 ARG SPARK_PLATFORM=linux/arm64
-FROM --platform=${SPARK_PLATFORM} nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.6.1@sha256:5899e7bdd3528ab09a17ec87e2abe1949f8a0386a0a49f3b24dbd52d8211dc5d AS dynamo-native
+FROM --platform=${SPARK_PLATFORM} nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.8.0@sha256:1f14c8c30c9d67b1d34ffd9df2b56749280c3387614360c5a83105b56788f315 AS dynamo-native
 COPY runtime/nvidia-spark/export_native_runtime.py /tmp/export_native_runtime.py
 RUN python3 /tmp/export_native_runtime.py /opt/native-export
 
